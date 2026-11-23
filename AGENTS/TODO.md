@@ -174,39 +174,101 @@ A future **`dfmpd-plugin`** manager/CLI is envisioned for installing, inspecting
 
 ## 7. Configuration
 
-`ConfigLang: TOML` is the first proposed configuration parser plugin. The core should consume a canonical validated configuration object, not directly depend on TOML syntax.
+### 7.1 Agreed direction (not implemented)
 
-Potential concerns: selecting a parser during bootstrap, a minimal bootstrap grammar, plugin configuration sections, defaults, schema validation, live reload, per-device profiles, and sensible user/system config locations (XDG conventions on Linux). **Bootstrap design remains open:** making the parser itself a plugin introduces a circularity that needs an explicit minimal bootstrap mechanism.
+- Use fixed TOML for `$XDG_CONFIG_HOME/dfmpd/boot.toml`; when XDG_CONFIG_HOME is unset/empty, use `$HOME/.config/dfmpd/boot.toml`.
+- The daemon parses only bootstrap TOML. ConfigLang parses the remaining configuration into a canonical model validated by the daemon. This is the explicit bootstrap exception to section 1's parser separation.
+- Bootstrap directly identifies the ConfigLang executable/arguments and the plugin-registration and daemon-configuration files. ConfigLang startup must not depend on registration that requires that same parser to read.
+- The first official ConfigLang will support TOML. The other configuration files are not TOML-fixed: bootstrap explicitly pairs them with a parser; do not infer the parser from extensions. Initially use one ConfigLang for both files.
+- Keep bootstrap, plugin registration and daemon settings as separate responsibilities/files. Store optional per-instance configuration under `plugins/<kind>/` in the configuration directory. Do not require empty placeholder directories.
+- Executable binaries are separate from configuration. Registration references explicit paths; no mandatory managed binary directory, automatic discovery or installation is introduced initially.
+- Apply CLI overrides only to explicitly specified fields after loading configuration; bootstrap-selection arguments apply before loading. Unspecified fields retain configuration values.
 
-Next design work (not implemented; syntax and ordering are not approved yet):
+### 7.2 Implementation, configured instance and runtime session
 
-- [ ] Define the minimal bootstrap mechanism that selects/starts ConfigLang without depending on the configuration it must parse.
-- [ ] Define ConfigLang input/output, deadlines, errors and the canonical configuration validated by the daemon.
-- [ ] Define configuration lookup (including XDG), no-argument startup defaults, missing-config behavior and explicit CLI overrides.
-- [ ] Define plugin aliases mapped to executable paths/arguments, distinct from reported implementation identity and capabilities.
-- [ ] Define relative-path bases and argument replacement/append rules without shell expansion.
-- [ ] Limit the initial loader to registered plugin selection/startup using existing supervision; plan discovery/install/reload separately.
+These are distinct concepts:
 
-Configuration will allow Playback selection from CLI or validated configuration;
-C3 currently still requires the explicit CLI path. TOML remains a proposed first
-ConfigLang, not an approved schema or a daemon parser dependency.
+| Entity | Owns | Example |
+|---|---|---|
+| Implementation definition | Executable path, expected kind and implementation identity | `mpv` |
+| Configured instance | Stable instance ID, implementation reference, arguments and plugin-specific settings | `speakers`, `headphones` |
+| Runtime session | Process, private communication channel and runtime state of an activated instance | This startup of `headphones` |
 
-*Illustrative target experience only (not a committed schema):*
+Share the executable definition across instances. Initially keep arguments only
+on instances, avoiding implementation/instance argument merging and inheritance.
+Selecting another instance selects its own executable reference, arguments and
+settings; it must not inherit the previous instance's arguments. Explicit argument
+overrides replace the selected instance's complete array, with an explicit way
+to clear it. Changing an instance's executable temporarily is distinct from
+selecting a different instance. CLI flag spellings remain to be designed.
+
+Registering an instance does not start it. Initially select one Playback instance
+at daemon startup and keep it for the session. No runtime switching, simultaneous
+Playback outputs, preset inheritance or process multiplexing is included. Future
+activation uses one process per instance, fitting the existing isolated proxy and
+bounded supervision. Source instances may eventually run concurrently, but their
+external protocol and startup policy are separate future work.
+
+Source Media Identity's `SourceID` identifies the configured Source instance,
+not the shared binary. Treat it as stable: renaming/reusing it for another server
+can change queued identities' meaning. A future display label must be separate.
+The SDK capability `name` identifies the implementation, not the instance.
+The daemon owns instance-to-session mapping and validates kind/capabilities at
+startup; do not require SDK instance IDs solely to distinguish private channels.
+
+Target example (field spellings/schema are illustrative, not frozen):
 
 ```toml
-[playback]
-engine = "mpv"
+# Plugin registration file, if TOML ConfigLang is selected
+[implementations.mpv]
+kind = "playback"
+executable = "./bin/dfmpd-playback-mpv"
+expected_name = "dfmpd-playback-mpv"
 
-[sources]
-enabled = ["local", "navidrome"]
+[instances.speakers]
+implementation = "mpv"
+args = []
+config = "./plugins/playback/speakers.toml"
 
-[lyrics]
-providers = ["navidrome", "lrclib"]
-strategy = "first-success"
-
-[players]
-enabled = ["cli", "mpris"]
+[instances.headphones]
+implementation = "mpv"
+args = []
+config = "./plugins/playback/headphones.toml"
 ```
+
+```toml
+# Daemon configuration file
+[playback]
+instance = "headphones"
+```
+
+Files under `plugins/` are explicitly referenced, not automatically activated by
+directory scanning. The target is for ConfigLang to parse instance settings into
+portable data and for the receiving plugin to validate their implementation-specific
+meaning. The daemon validates references and common structure, not mpv device
+options. Settings may contain secrets and must not enter public IPC or logs.
+Current Playback SDK initialization accepts only the protocol version; instance
+settings transfer needs a separately reviewed SDK contract. Until implemented,
+use existing arguments and reject unsupported configuration rather than silently
+ignoring it. ConfigLang-specific bootstrap settings must not introduce a cycle.
+
+### 7.3 Remaining design and implementation tasks
+
+All work below is unimplemented; the agreed model above does not freeze a wire
+protocol, schema or CLI syntax.
+
+- [ ] Define bootstrap TOML fields/versioning, parser dependency and validation, including duplicate/unknown keys and limits.
+- [ ] Define ConfigLang input/output, canonical model, finite deadlines, errors and cleanup.
+- [ ] Define lookup/override details, missing-file behavior and no-argument startup diagnostics; configuration errors must not trigger implicit backend/parser fallback.
+- [ ] Define path resolution: proposed file-relative paths for configuration and working-directory-relative CLI paths. Treat arbitrary plugin arguments literally, without shell expansion or guessing which arguments are paths.
+- [ ] Implement registration/instance reference validation and startup-only Playback selection using existing supervision; leave discovery/install/reload and runtime switching for later.
+- [ ] Define and test explicit array clearing and instance-scoped CLI overrides.
+- [ ] Design instance-settings transfer and compatibility in the SDK before implementing the example's `config` support.
+- [ ] Test shared implementations with distinct instances, correct argument/settings isolation, invalid references and capability mismatches, plus unchanged failure/timeout semantics.
+
+C3 currently requires an explicit CLI Playback path. Configuration will allow
+selection from CLI or validated configuration. ConfigLang remains bootstrap-owned;
+Source/Lyrics externalization and general plugin management are not prerequisites.
 
 ## 8. Proposed repository layout (evolves with actual code)
 
@@ -445,7 +507,7 @@ Milestone numbers describe dependencies, **not promised release versions**.
 
 - Future client protocol evolution/versioning; the implemented socket and framing are documented in `cmd/dfmpd/README.md`. Playback uses the experimental SDK stdio protocol; other plugin-category contracts remain undecided.
 - Detailed plugin ABI, manifest, schema, security model, process supervisor.
-- ConfigLang bootstrap and final configuration schema.
+- ConfigLang wire contract, bootstrap field details and final configuration schema (agreed responsibilities and instance model are in section 7).
 - Media Descriptor schema and delivery transport.
 - Repository/package structure and names of other future binaries; `dfmpd`, `dfmpc` and `dfmpc-tui` are decided.
 - GUI technology, hardware/OS selection, and KDE Connect responsibilities.

@@ -1,2 +1,4 @@
 github.com/dfmpd/dfmpd-sdk v0.0.0-20261021232921-c5fb69506632 h1:XWQ2hxs+xPfMwbOsZ5ISkztVjErPrsbIKhVCCubUE9w=
 github.com/dfmpd/dfmpd-sdk v0.0.0-20261021232921-c5fb69506632/go.mod h1:5oPC7bgBAO3q159CDmW79UBmpPSb9e8NyawK9sKcSQc=
+github.com/pelletier/go-toml/v2 v2.2.4 h1:mye9XuhQ6gvn5h28+VilKrrPoQVanw5PMw/TB0t5Ec4=
+github.com/pelletier/go-toml/v2 v2.2.4/go.mod h1:2gIqNv+qfxSVS7cM2xJQKtLSTLUE9V8t9Stt+h56mCY=

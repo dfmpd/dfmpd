@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/dfmpd/dfmpd/internal/config"
 	"github.com/dfmpd/dfmpd/internal/core"
 	"github.com/dfmpd/dfmpd/internal/ipc"
 	"github.com/dfmpd/dfmpd/internal/playback/plugin"
@@ -20,15 +21,59 @@ import (
 func main() {
 	var args pluginArgs
 	flag.Var(&args, "playback-plugin-arg", "argument passed verbatim to Playback plugin (repeatable)")
-	pluginPath := flag.String("playback-plugin", "", "explicit Playback plugin executable path (required)")
+	bootPath := flag.String("boot", "", "bootstrap TOML path (default: XDG config directory)")
+	instance := flag.String("playback-instance", "", "override selected Playback instance")
+	clearArgs := flag.Bool("playback-plugin-args-clear", false, "replace selected instance arguments with an empty array")
+	pluginPath := flag.String("playback-plugin", "", "explicit Playback plugin executable path (override selected instance executable)")
 	flag.Parse()
 	if flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: dfmpd -playback-plugin path [-playback-plugin-arg=value ...]")
+		fmt.Fprintln(os.Stderr, "usage: dfmpd [-boot path] [-playback-instance name] [-playback-plugin path] [-playback-plugin-arg=value ... | -playback-plugin-args-clear]")
 		os.Exit(2)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := runWithPlugin(ctx, *pluginPath, args...); err != nil {
+	var overrides config.Overrides
+	bootSpecified := false
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "boot":
+			bootSpecified = true
+		case "playback-plugin":
+			overrides.Executable = pluginPath
+		case "playback-instance":
+			overrides.Instance = instance
+		case "playback-plugin-arg":
+			a := []string(args)
+			overrides.Args = &a
+		}
+	})
+	if *clearArgs {
+		if overrides.Args != nil {
+			fmt.Fprintln(os.Stderr, "argument overrides and args-clear are mutually exclusive")
+			os.Exit(2)
+		}
+		empty := []string{}
+		overrides.Args = &empty
+	}
+	path := *bootPath
+	if path == "" && bootSpecified {
+		fmt.Fprintln(os.Stderr, "empty -boot path")
+		os.Exit(2)
+	}
+	if path == "" {
+		var err error
+		path, err = config.DefaultBoot()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	selected, err := config.Load(ctx, path, overrides)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := runSelected(ctx, selected); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -42,12 +87,15 @@ func runWithPlugin(ctx context.Context, pluginPath string, args ...string) (err 
 	if pluginPath == "" {
 		return errors.New("-playback-plugin is required")
 	}
+	return runSelected(ctx, config.Selection{Command: config.Command{Executable: pluginPath, Args: args}})
+}
+func runSelected(ctx context.Context, selected config.Selection) (err error) {
 	socket, err := ipc.Listen(os.Getenv("XDG_RUNTIME_DIR"))
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, socket.Close()) }()
-	adapter, err := plugin.Open(ctx, pluginPath, args...)
+	adapter, err := plugin.OpenExpected(ctx, selected.Command.Executable, selected.ExpectedName, selected.Command.Args...)
 	if err != nil {
 		return err
 	}

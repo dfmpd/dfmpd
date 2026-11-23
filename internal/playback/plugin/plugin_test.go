@@ -352,3 +352,26 @@ func TestSDKCompatibilityBoundary(t *testing.T) {
 		}
 	})
 }
+
+func TestExpectedImplementation(t *testing.T) {
+	for _, expected := range []string{"fake", "different"} {
+		t.Run(expected, func(t *testing.T) {
+			path, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := OpenExpected(t.Context(), path, expected, "-test.run=^TestPluginProcess$", "--", "--plugin-test", "serve", filepath.Join(t.TempDir(), "log"))
+			if expected == "fake" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := p.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil {
+				p.Close()
+				t.Fatal("mismatched implementation accepted")
+			}
+		})
+	}
+}

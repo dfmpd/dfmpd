@@ -3,8 +3,8 @@
 `dfmpd` is a foreground daemon with one shared Playback Adapter. It neither
 forks into the background nor installs/manages a service. Future systemd user
 service integration is separate work. M3 adds the independent `dfmpc` client,
-a Core-owned queue and a Local Source Resolver. External Playback is required via
-`-playback-plugin /path/to/dfmpd-playback-mpv`; see
+a Core-owned queue and a Local Source Resolver. External Playback is selected by
+configuration with optional CLI overrides; see
 [its documentation](../../docs/playback-plugin.md). Plugin management and event
 subscriptions are not implemented.
 
@@ -23,7 +23,9 @@ go build -o /tmp/dfmpd ./cmd/dfmpd
 /tmp/dfmpd -playback-plugin /absolute/path/dfmpd-playback-mpv
 ```
 
-`-playback-plugin` is mandatory. Repeat `-playback-plugin-arg=value` to pass
+Configuration is loaded from XDG boot TOML even when CLI overrides are supplied.
+See [configuration](../../docs/configuration.md) for setup and no-argument startup.
+`-playback-plugin` overrides the selected instance executable. Repeat `-playback-plugin-arg=value` to pass
 literal arguments; for mpv use `-playback-plugin-arg=-mpv` and
 `-playback-plugin-arg=/path/to/mpv`. The daemon no longer accepts `-mpv`. `XDG_RUNTIME_DIR` must be an absolute
 path to an existing, real directory owned by the current user with mode `0700`.

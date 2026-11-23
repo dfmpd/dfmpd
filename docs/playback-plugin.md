@@ -1,6 +1,7 @@
 # External Playback after C3
 
-The daemon requires an explicitly selected external Playback plugin. mpv code and
+The daemon requires an external Playback instance selected through configuration
+and explicit CLI overrides; see [configuration](configuration.md). mpv code and
 mpv-probe live in https://github.com/dfmpd/dfmpd-playback-mpv. Build that repository
 separately; the daemon has no source/build dependency on it.
 
@@ -12,9 +13,10 @@ go build -o /tmp/dfmpd ./cmd/dfmpd
   -playback-plugin-arg=-mpv -playback-plugin-arg=/usr/bin/mpv
 ```
 
-`-playback-plugin` is required before runtime resources are created. Arguments
+Valid configuration is required before runtime resources are created;
+`-playback-plugin` overrides only the selected executable. Arguments
 are repeatable, ordered literal strings; there is no shell splitting/expansion.
-The daemon no longer accepts `-mpv` and has no builtin fallback or default.
+The daemon no longer accepts `-mpv` and has no builtin fallback.
 Linux process supervision and a private XDG_RUNTIME_DIR are required. stdin/stdout
 belong to the protocol; stderr carries diagnostics. No discovery or installation
 is performed. Use dfmpc for existing queue/playback commands.

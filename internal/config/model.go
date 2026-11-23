@@ -1,0 +1,247 @@
+// Package config defines the experimental bootstrap and canonical startup model.
+package config
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+const Version = 1
+const MaxSize = 64 * 1024
+
+type Command struct {
+	Executable string   `json:"executable"`
+	Args       []string `json:"args"`
+}
+type Boot struct {
+	Version    int     `json:"version"`
+	ConfigLang Command `json:"configlang"`
+	Files      struct {
+		Plugins string `json:"plugins"`
+		Daemon  string `json:"daemon"`
+	} `json:"files"`
+}
+type Implementation struct {
+	Kind         string `json:"kind"`
+	Executable   string `json:"executable"`
+	ExpectedName string `json:"expected_name" toml:"expected_name"`
+}
+type Instance struct {
+	Implementation string   `json:"implementation"`
+	Args           []string `json:"args"`
+	Config         string   `json:"config"`
+}
+type Registry struct {
+	Implementations map[string]Implementation `json:"implementations"`
+	Instances       map[string]Instance       `json:"instances"`
+}
+type Daemon struct {
+	Playback struct {
+		Instance string `json:"instance"`
+	} `json:"playback"`
+}
+
+// Request/Response are a one-shot ConfigLang contract, independent of Playback RPC.
+type Request struct {
+	Version int    `json:"version"`
+	Plugins string `json:"plugins"`
+	Daemon  string `json:"daemon"`
+}
+type Response struct {
+	Version  int      `json:"version"`
+	Registry Registry `json:"registry"`
+	Daemon   Daemon   `json:"daemon"`
+}
+type Overrides struct {
+	Instance   *string
+	Executable *string
+	Args       *[]string
+}
+type Selection struct {
+	Instance     string
+	Command      Command
+	ExpectedName string
+}
+
+func Read(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read configuration %s: %w", path, err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, MaxSize+1))
+	if err != nil {
+		return nil, errors.New("read configuration failed")
+	}
+	if len(b) > MaxSize {
+		return nil, errors.New("configuration exceeds 64 KiB")
+	}
+	return b, nil
+}
+func TOML(data []byte, v any) error {
+	if len(data) > MaxSize {
+		return errors.New("configuration exceeds 64 KiB")
+	}
+	// Do not echo source fragments: configuration can contain credentials.
+	if err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(v); err != nil {
+		return errors.New("invalid TOML configuration (unknown fields, syntax or types)")
+	}
+	return nil
+}
+func JSON(data []byte, v any) error {
+	if len(data) > MaxSize {
+		return errors.New("ConfigLang message exceeds 64 KiB")
+	}
+	check := json.NewDecoder(bytes.NewReader(data))
+	if err := uniqueJSON(check); err != nil {
+		return errors.New("invalid ConfigLang JSON or duplicate key")
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return errors.New("invalid ConfigLang message")
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return errors.New("trailing ConfigLang output")
+	}
+	return nil
+}
+func relative(base, path string) string {
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path)
+	}
+	return filepath.Join(base, path)
+}
+func DefaultBoot() (string, error) {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		base = filepath.Join(home, ".config")
+	}
+	if !filepath.IsAbs(base) {
+		return "", errors.New("XDG_CONFIG_HOME must be absolute")
+	}
+	return filepath.Join(base, "dfmpd", "boot.toml"), nil
+}
+func LoadBoot(path string) (Boot, error) {
+	var b Boot
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return b, err
+	}
+	data, err := Read(abs)
+	if err != nil {
+		return b, err
+	}
+	if err = TOML(data, &b); err != nil {
+		return b, err
+	}
+	if b.Version != Version || b.ConfigLang.Executable == "" || b.Files.Plugins == "" || b.Files.Daemon == "" {
+		return b, errors.New("boot requires version=1, configlang.executable and both files")
+	}
+	base := filepath.Dir(abs)
+	b.ConfigLang.Executable = relative(base, b.ConfigLang.Executable)
+	b.Files.Plugins = relative(base, b.Files.Plugins)
+	b.Files.Daemon = relative(base, b.Files.Daemon)
+	return b, nil
+}
+func name(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "/\\\x00") && s != "." && s != ".."
+}
+func (r Response) Select(base string, o Overrides) (Selection, error) {
+	var selected Selection
+	if r.Version != Version {
+		return selected, errors.New("unsupported ConfigLang version")
+	}
+	for id, impl := range r.Registry.Implementations {
+		if !name(id) || impl.Kind != "playback" || impl.Executable == "" || impl.ExpectedName == "" {
+			return selected, errors.New("invalid or unsupported implementation registration")
+		}
+	}
+	for id, in := range r.Registry.Instances {
+		if !name(id) {
+			return selected, errors.New("invalid instance ID")
+		}
+		if _, ok := r.Registry.Implementations[in.Implementation]; !ok {
+			return selected, errors.New("instance references unknown implementation")
+		}
+		if in.Config != "" {
+			return selected, errors.New("instance config transfer is not supported yet; use args")
+		}
+	}
+	id := r.Daemon.Playback.Instance
+	if o.Instance != nil {
+		id = *o.Instance
+	}
+	in, ok := r.Registry.Instances[id]
+	if !ok {
+		return selected, errors.New("selected Playback instance is not registered")
+	}
+	impl := r.Registry.Implementations[in.Implementation]
+	selected = Selection{Instance: id, Command: Command{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...)}, ExpectedName: impl.ExpectedName}
+	if o.Executable != nil {
+		if *o.Executable == "" {
+			return selected, errors.New("empty executable override")
+		}
+		p, err := filepath.Abs(*o.Executable)
+		if err != nil {
+			return selected, err
+		}
+		selected.Command.Executable = p
+	}
+	if o.Args != nil {
+		selected.Command.Args = append([]string{}, (*o.Args)...)
+	}
+	return selected, nil
+}
+
+// Reject duplicate keys before typed decoding so last-value-wins cannot hide mistakes.
+func uniqueJSON(d *json.Decoder) error {
+	token, err := d.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for d.More() {
+			key, err := d.Token()
+			if err != nil {
+				return err
+			}
+			s, ok := key.(string)
+			if !ok || seen[s] {
+				return errors.New("duplicate key")
+			}
+			seen[s] = true
+			if err := uniqueJSON(d); err != nil {
+				return err
+			}
+		}
+	case '[':
+		for d.More() {
+			if err := uniqueJSON(d); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("unexpected delimiter")
+	}
+	_, err = d.Token()
+	return err
+}

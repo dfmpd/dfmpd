@@ -47,6 +47,11 @@ var _ playback.Adapter = (*Proxy)(nil)
 // Open accepts a path, not a PATH lookup name. Arguments are passed verbatim.
 // ctx bounds startup only; Core/Close own the resulting adapter's lifetime.
 func Open(ctx context.Context, executable string, args ...string) (*Proxy, error) {
+	return OpenExpected(ctx, executable, "", args...)
+}
+
+// OpenExpected verifies the configured implementation identity during initialization.
+func OpenExpected(ctx context.Context, executable, expectedName string, args ...string) (*Proxy, error) {
 	if !strings.ContainsRune(executable, os.PathSeparator) {
 		return nil, unavailable("plugin executable must be an explicit path")
 	}
@@ -90,7 +95,7 @@ func Open(ctx context.Context, executable string, args ...string) (*Proxy, error
 	go p.supervise()
 	var info capabilities
 	err = p.call(ctx, "plugin.initialize", initialization{Version: Version}, &info, false)
-	if err == nil && info.Validate() != nil {
+	if err == nil && (info.Validate() != nil || (expectedName != "" && info.Name != expectedName)) {
 		err = unavailable("incompatible playback plugin capabilities")
 	}
 	if err != nil {

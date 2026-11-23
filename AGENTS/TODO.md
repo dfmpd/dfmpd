@@ -174,7 +174,7 @@ A future **`dfmpd-plugin`** manager/CLI is envisioned for installing, inspecting
 
 ## 7. Configuration
 
-### 7.1 Agreed direction (not implemented)
+### 7.1 Agreed direction (initial implementation available)
 
 - Use fixed TOML for `$XDG_CONFIG_HOME/dfmpd/boot.toml`; when XDG_CONFIG_HOME is unset/empty, use `$HOME/.config/dfmpd/boot.toml`.
 - The daemon parses only bootstrap TOML. ConfigLang parses the remaining configuration into a canonical model validated by the daemon. This is the explicit bootstrap exception to section 1's parser separation.
@@ -254,20 +254,23 @@ ignoring it. ConfigLang-specific bootstrap settings must not introduce a cycle.
 
 ### 7.3 Remaining design and implementation tasks
 
-All work below is unimplemented; the agreed model above does not freeze a wire
-protocol, schema or CLI syntax.
+The initial experimental contract and CLI are documented in
+`docs/configuration.md`. Initial support is Playback-only; general categories
+and instance-settings transfer remain deferred.
 
-- [ ] Define bootstrap TOML fields/versioning, parser dependency and validation, including duplicate/unknown keys and limits.
-- [ ] Define ConfigLang input/output, canonical model, finite deadlines, errors and cleanup.
-- [ ] Define lookup/override details, missing-file behavior and no-argument startup diagnostics; configuration errors must not trigger implicit backend/parser fallback.
-- [ ] Define path resolution: proposed file-relative paths for configuration and working-directory-relative CLI paths. Treat arbitrary plugin arguments literally, without shell expansion or guessing which arguments are paths.
-- [ ] Implement registration/instance reference validation and startup-only Playback selection using existing supervision; leave discovery/install/reload and runtime switching for later.
-- [ ] Define and test explicit array clearing and instance-scoped CLI overrides.
+- [x] Define bootstrap TOML fields/versioning, parser dependency and validation, including duplicate/unknown keys and limits.
+- [x] Define ConfigLang input/output, canonical model, finite deadlines, errors and cleanup.
+- [x] Define lookup/override details, missing-file behavior and no-argument startup diagnostics; configuration errors must not trigger implicit backend/parser fallback.
+- [x] Define path resolution: proposed file-relative paths for configuration and working-directory-relative CLI paths. Treat arbitrary plugin arguments literally, without shell expansion or guessing which arguments are paths.
+- [x] Implement registration/instance reference validation and startup-only Playback selection using existing supervision; leave discovery/install/reload and runtime switching for later.
+- [x] Define and test explicit array clearing and instance-scoped CLI overrides.
 - [ ] Design instance-settings transfer and compatibility in the SDK before implementing the example's `config` support.
-- [ ] Test shared implementations with distinct instances, correct argument/settings isolation, invalid references and capability mismatches, plus unchanged failure/timeout semantics.
+- [x] Test shared implementations with distinct instances, correct argument/settings isolation, invalid references and capability mismatches, plus unchanged failure/timeout semantics.
 
-C3 currently requires an explicit CLI Playback path. Configuration will allow
-selection from CLI or validated configuration. ConfigLang remains bootstrap-owned;
+Configuration now requires a validated registered instance and supports explicit
+CLI field overrides. The first-party TOML parser runs as
+`cmd/dfmpd-configlang-toml` using a separate one-shot process; its repository split
+is deferred. Only Playback registrations are implemented. ConfigLang remains bootstrap-owned;
 Source/Lyrics externalization and general plugin management are not prerequisites.
 
 ## 8. Proposed repository layout (evolves with actual code)
@@ -518,7 +521,10 @@ Milestone numbers describe dependencies, **not promised release versions**.
 M0–M3 and external Playback A/B/C1/C2/C3 are implemented. Playback is now
 external-only. Next design configuration/bootstrap, ConfigLang and registered
 plugin selection as listed in section 7, preserving B's process-group guarantees.
-C3 is implemented and validated; configuration and loader extensions are not implemented.
+C3 and initial bootstrap/ConfigLang/Playback instance selection are implemented.
+Review `docs/configuration.md` and validate deployment before further extension.
+Instance settings transport, additional categories and general plugin management
+are still unimplemented.
 Navidrome and MPRIS remain future milestones; no external-plugin contract is
 frozen. Keep this document as a living plan and distinguish validated behavior
 from future ambitions.

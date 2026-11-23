@@ -21,14 +21,12 @@ import (
 )
 
 func TestRealFLACQueue(t *testing.T) {
-	for _, external := range []bool{false, true} {
-		name := "builtin"
-		if external {
-			name = "external-plugin"
-		}
-		t.Run(name, func(t *testing.T) { testRealFLACQueue(t, external) })
+	if os.Getenv("DFMPD_TEST_PLAYBACK_PLUGIN") == "" {
+		t.Skip("set DFMPD_TEST_PLAYBACK_PLUGIN to an independent mpv plugin")
 	}
+	testRealFLACQueue(t, true)
 }
+
 func testRealFLACQueue(t *testing.T, external bool) {
 	for _, binary := range []string{"mpv", "ffmpeg"} {
 		if _, err := exec.LookPath(binary); err != nil {
@@ -44,14 +42,8 @@ func testRealFLACQueue(t *testing.T, external bool) {
 	pluginPath := ""
 	if external {
 		binary := os.Getenv("DFMPD_TEST_PLAYBACK_PLUGIN")
-		if binary == "" {
-			binary = filepath.Join(dir, "plugin-bin")
-			build := exec.Command("go", "build", "-race", "-o", binary, "../dfmpd-playback-mpv")
-			if output, err := build.CombinedOutput(); err != nil {
-				t.Fatalf("build plugin: %v %s", err, output)
-			}
-		} else if !filepath.IsAbs(binary) {
-			t.Fatal("DFMPD_TEST_PLAYBACK_PLUGIN must be an absolute executable path")
+		if !filepath.IsAbs(binary) {
+			t.Fatal("DFMPD_TEST_PLAYBACK_PLUGIN must be absolute")
 		}
 		t.Setenv("DFMPD_TEST_PLAYBACK_PLUGIN", binary)
 		pluginPath = filepath.Join(dir, "plugin")
@@ -76,7 +68,7 @@ func testRealFLACQueue(t *testing.T, external bool) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- runWithPlugin(ctx, wrapper, pluginPath) }()
+	go func() { done <- runWithPlugin(ctx, pluginPath, "-mpv", wrapper) }()
 	defer func() {
 		cancel()
 		select {

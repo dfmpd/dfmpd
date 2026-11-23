@@ -28,14 +28,12 @@ func TestRealMPVFailureRecovery(t *testing.T) {
 	}
 	binaryPath := os.Getenv("DFMPD_TEST_PLAYBACK_PLUGIN")
 	if binaryPath == "" {
-		binaryPath = filepath.Join(t.TempDir(), "dfmpd-playback-mpv")
-		build := exec.Command("go", "build", "-race", "-o", binaryPath, "../../../cmd/dfmpd-playback-mpv")
-		if output, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build plugin: %v %s", err, output)
-		}
-	} else if !filepath.IsAbs(binaryPath) {
-		t.Fatal("DFMPD_TEST_PLAYBACK_PLUGIN must be an absolute executable path")
+		t.Skip("set DFMPD_TEST_PLAYBACK_PLUGIN to an independent mpv plugin")
 	}
+	if !filepath.IsAbs(binaryPath) {
+		t.Fatal("DFMPD_TEST_PLAYBACK_PLUGIN must be absolute")
+	}
+
 	for _, mode := range []string{"plugin-killed", "plugin-stopped"} {
 		t.Run(mode, func(t *testing.T) {
 			testSubreaper(t)

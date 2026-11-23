@@ -5,8 +5,8 @@
 >
 > Please don't mention MPD anymore. PLEASE.
 
-**Status:** M0–M3 and external Playback milestones A/B/C1/C2 implemented; later milestones remain design drafts\
-**Last updated:** 2026-10-22\
+**Status:** M0–M3 and external Playback milestones A/B/C1/C2/C3 implemented; later milestones remain design drafts\
+**Last updated:** 2026-11-23\
 **Implementation language:** Go  
 **Repository starting point:** `LICENSE`, `README.md`, `go.mod` (implementation not started)
 
@@ -152,7 +152,6 @@ Plugins should eventually be standalone processes distributed and updated separa
 
 ```text
 dfmpd
-  |- internal adapter (development / fallback)
   |- exec source-local / source-navidrome
   |- exec playback-mpv
   |- exec lyrics-lrclib
@@ -178,6 +177,19 @@ A future **`dfmpd-plugin`** manager/CLI is envisioned for installing, inspecting
 `ConfigLang: TOML` is the first proposed configuration parser plugin. The core should consume a canonical validated configuration object, not directly depend on TOML syntax.
 
 Potential concerns: selecting a parser during bootstrap, a minimal bootstrap grammar, plugin configuration sections, defaults, schema validation, live reload, per-device profiles, and sensible user/system config locations (XDG conventions on Linux). **Bootstrap design remains open:** making the parser itself a plugin introduces a circularity that needs an explicit minimal bootstrap mechanism.
+
+Next design work (not implemented; syntax and ordering are not approved yet):
+
+- [ ] Define the minimal bootstrap mechanism that selects/starts ConfigLang without depending on the configuration it must parse.
+- [ ] Define ConfigLang input/output, deadlines, errors and the canonical configuration validated by the daemon.
+- [ ] Define configuration lookup (including XDG), no-argument startup defaults, missing-config behavior and explicit CLI overrides.
+- [ ] Define plugin aliases mapped to executable paths/arguments, distinct from reported implementation identity and capabilities.
+- [ ] Define relative-path bases and argument replacement/append rules without shell expansion.
+- [ ] Limit the initial loader to registered plugin selection/startup using existing supervision; plan discovery/install/reload separately.
+
+Configuration will allow Playback selection from CLI or validated configuration;
+C3 currently still requires the explicit CLI path. TOML remains a proposed first
+ConfigLang, not an approved schema or a daemon parser dependency.
 
 *Illustrative target experience only (not a committed schema):*
 
@@ -206,7 +218,7 @@ dfmpd/
 │   └── dfmpc-tui/      # future independent TUI client
 ├── internal/
 │   ├── core/           # commands, state, queue
-│   ├── playback/       # interface + mpv adapter
+│   ├── playback/       # internal interface + external RPC proxy/supervision
 │   ├── source/         # resolver interface + local source
 │   ├── media/          # provisional identity, descriptor and metadata
 │   └── ipc/            # client transport
@@ -216,7 +228,7 @@ dfmpd/
 └── go.mod
 ```
 
-**This tree is a suggested destination, not a request to create placeholder directories now.** Add packages only when code needs them. External-plugin SDK/repository structure remains intentionally undecided.
+**This tree is a suggested destination, not a request to create placeholder directories now.** Add packages only when code needs them. Playback SDK and mpv implementation are independent repositories; other plugin categories remain future work.
 
 ## 9. Delivery milestones
 
@@ -333,7 +345,7 @@ external failure. This advances the M4 external-process experiment only, not
 M4's remote Source or M6's general plugin lifecycle. Independent repositories
 and SDK publication were deferred in A; C1 below extracts the SDK. B adds
 the focused supervision below.
-See `cmd/dfmpd-playback-mpv/README.md` for the experimental wire contract,
+See `docs/playback-plugin.md` for the experimental wire contract,
 limits, tests and abnormal-exit cleanup limitations.
 
 ### External Playback B — failure handling and process cleanup
@@ -378,6 +390,18 @@ SDK contents are unchanged. C3 must coordinate removal
 of duplicated mpv code/command, builtin retirement and daemon argument/default
 changes; none of those changes are part of C2.
 
+### C3 — External-only Playback
+
+- [x] Require explicit `-playback-plugin`; reject empty configuration before creating resources.
+- [x] Replace daemon `-mpv` with repeatable literal `-playback-plugin-arg` arguments.
+- [x] Remove parent's mpv implementation/command; move mpv-probe to the independent plugin.
+- [x] Keep SDK-to-Core conversion and process supervision in the daemon; move backend bridge to tests.
+- [x] Use fake SDK processes in normal tests and opt-in independent-binary media tests.
+
+Earlier M0–C2 descriptions record historical implementations. C3 supersedes their
+builtin defaults and parent code paths; M0/M1 code/tests now live in the plugin.
+SDK/Core/Queue/public IPC contracts are unchanged. No discovery/restart is added.
+
 ### M4 — First remote/alternative plugin
 
 - [ ] Navidrome/OpenSubsonic Source as the first target (depending on priorities).
@@ -419,7 +443,7 @@ Milestone numbers describe dependencies, **not promised release versions**.
 
 ### Tentative / to validate
 
-- Future client protocol evolution/versioning; the implemented socket and framing are documented in `cmd/dfmpd/README.md`. External-plugin transport remains undecided.
+- Future client protocol evolution/versioning; the implemented socket and framing are documented in `cmd/dfmpd/README.md`. Playback uses the experimental SDK stdio protocol; other plugin-category contracts remain undecided.
 - Detailed plugin ABI, manifest, schema, security model, process supervisor.
 - ConfigLang bootstrap and final configuration schema.
 - Media Descriptor schema and delivery transport.
@@ -429,11 +453,10 @@ Milestone numbers describe dependencies, **not promised release versions**.
 
 ## 11. Immediate next action
 
-M0/M1 remain unchanged; M2, M3, external Playback A/B, SDK boundary C1 and independent plugin C2 are implemented.
-The operator verified MP3 playback and CLI commands after A. The experimental
-SDK and plugin are published independent repositories. Review C2 before C3
-removes duplicated implementations and
-changes builtin selection/arguments; preserve B's process-group guarantees.
+M0–M3 and external Playback A/B/C1/C2/C3 are implemented. Playback is now
+external-only. Next design configuration/bootstrap, ConfigLang and registered
+plugin selection as listed in section 7, preserving B's process-group guarantees.
+C3 is implemented and validated; configuration and loader extensions are not implemented.
 Navidrome and MPRIS remain future milestones; no external-plugin contract is
 frozen. Keep this document as a living plan and distinguish validated behavior
 from future ambitions.

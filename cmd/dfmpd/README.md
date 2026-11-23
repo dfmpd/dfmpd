@@ -3,9 +3,9 @@
 `dfmpd` is a foreground daemon with one shared Playback Adapter. It neither
 forks into the background nor installs/manages a service. Future systemd user
 service integration is separate work. M3 adds the independent `dfmpc` client,
-a Core-owned queue and a Local Source Resolver. An optional external Playback PoC is available via
+a Core-owned queue and a Local Source Resolver. External Playback is required via
 `-playback-plugin /path/to/dfmpd-playback-mpv`; see
-[its documentation](../dfmpd-playback-mpv/README.md). Plugin management and event
+[its documentation](../../docs/playback-plugin.md). Plugin management and event
 subscriptions are not implemented.
 
 ## Start and stop
@@ -13,17 +13,19 @@ subscriptions are not implemented.
 From the repository root, with Go and mpv installed:
 
 ```sh
-go run ./cmd/dfmpd
+go run ./cmd/dfmpd -playback-plugin /absolute/path/dfmpd-playback-mpv
 ```
 
 For direct signal handling, build a binary and run it:
 
 ```sh
 go build -o /tmp/dfmpd ./cmd/dfmpd
-/tmp/dfmpd
+/tmp/dfmpd -playback-plugin /absolute/path/dfmpd-playback-mpv
 ```
 
-`-mpv /path/to/mpv` selects the executable. `XDG_RUNTIME_DIR` must be an absolute
+`-playback-plugin` is mandatory. Repeat `-playback-plugin-arg=value` to pass
+literal arguments; for mpv use `-playback-plugin-arg=-mpv` and
+`-playback-plugin-arg=/path/to/mpv`. The daemon no longer accepts `-mpv`. `XDG_RUNTIME_DIR` must be an absolute
 path to an existing, real directory owned by the current user with mode `0700`.
 The daemon creates `$XDG_RUNTIME_DIR/dfmpd` with mode `0700` and listens at
 `$XDG_RUNTIME_DIR/dfmpd/control.sock` with mode `0600`. Existing directories must
@@ -149,7 +151,8 @@ rejection, framing, multiple clients, disconnects, deadlines, connection/message
 limits and filesystem ownership. Subprocess tests run the actual daemon
 entrypoint with real mpv and generated WAV/null audio output, covering commands,
 client reconnection, mpv crash, SIGINT/SIGTERM, child reaping and socket cleanup.
-Real mpv tests explicitly skip if mpv is not installed. M0/M1 tests remain intact.
+Real mpv tests require DFMPD_TEST_PLAYBACK_PLUGIN and installed media tools.
+M0/M1 adapter tests and mpv-probe now live in the independent plugin repository.
 Audible FLAC playback over this new IPC path still needs manual verification.
 
 ## M3 queue methods

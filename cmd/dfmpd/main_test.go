@@ -22,11 +22,14 @@ func TestDaemonHelper(t *testing.T) {
 	if os.Getenv("DFMPD_TEST_HELPER") != "1" {
 		return
 	}
-	os.Args = []string{os.Args[0], "-mpv", os.Getenv("DFMPD_TEST_MPV")}
+	os.Args = []string{os.Args[0], "-playback-plugin", os.Getenv("DFMPD_TEST_PLAYBACK_PLUGIN"), "-playback-plugin-arg=-mpv", "-playback-plugin-arg=" + os.Getenv("DFMPD_TEST_MPV")}
 	main()
 	os.Exit(0)
 }
 func TestDaemonLifecycle(t *testing.T) {
+	if os.Getenv("DFMPD_TEST_PLAYBACK_PLUGIN") == "" {
+		t.Skip("independent mpv plugin not specified")
+	}
 	if _, err := exec.LookPath("mpv"); err != nil {
 		t.Skip("mpv not installed")
 	}
@@ -190,7 +193,11 @@ func testDaemon(t *testing.T, signal syscall.Signal) {
 	}
 	select {
 	case <-done:
-		if exitErr != nil {
+		if signal == syscall.SIGINT {
+			if exitErr == nil || !strings.Contains(logs.String(), "unavailable") {
+				t.Fatalf("backend failure hidden: %v %s", exitErr, logs.String())
+			}
+		} else if exitErr != nil {
 			t.Fatalf("shutdown: %v %s", exitErr, logs.String())
 		}
 	case <-time.After(6 * time.Second):
@@ -214,7 +221,7 @@ func TestStartupFailureCleanup(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	t.Setenv("XDG_RUNTIME_DIR", dir)
-	if err := run(t.Context(), filepath.Join(dir, "missing-mpv")); err == nil {
+	if err := runWithPlugin(t.Context(), filepath.Join(dir, "missing-plugin")); err == nil {
 		t.Fatal("startup should fail")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "dfmpd", "control.sock")); !os.IsNotExist(err) {

@@ -1,58 +1,23 @@
-# External Playback — milestones A, B, C1 and C2
+# External Playback after C3
 
-`dfmpd-playback-mpv` hosts the existing mpv Adapter in a separate process.
-Core, Queue, Local Source and client IPC remain unchanged. This is an
-experimental protocol with an independent Playback SDK; it is not
-a plugin manager. C2 copies the implementation into an independent module
-[`github.com/dfmpd/dfmpd-playback-mpv`](https://github.com/dfmpd/dfmpd-playback-mpv)
-(optional local checkout under `workspace/`).
-The in-tree command and builtin adapter remain for compatibility until C3.
-Neither checkout is a build dependency of the other.
-
-## Run
-
-From the repository root, with Go and mpv installed:
-
-The root go.mod pins `github.com/dfmpd/dfmpd-sdk` to a published commit using
-a pseudo-version. No local `replace`, go.work, or `workspace/dfmpd-sdk` checkout
-is needed. The SDK does not import any daemon package. Use `GOWORK=off` to
-validate builds independently of optional local workspace configuration.
+The daemon requires an explicitly selected external Playback plugin. mpv code and
+mpv-probe live in https://github.com/dfmpd/dfmpd-playback-mpv. Build that repository
+separately; the daemon has no source/build dependency on it.
 
 ```sh
-go build -o /tmp/dfmpd-playback-mpv ./cmd/dfmpd-playback-mpv
 go build -o /tmp/dfmpd ./cmd/dfmpd
-/tmp/dfmpd -playback-plugin /tmp/dfmpd-playback-mpv
+/tmp/dfmpd -playback-plugin /absolute/path/dfmpd-playback-mpv
+# Optional backend executable override:
+/tmp/dfmpd -playback-plugin /absolute/path/dfmpd-playback-mpv \
+  -playback-plugin-arg=-mpv -playback-plugin-arg=/usr/bin/mpv
 ```
 
-External Playback supervision currently requires Linux; other platforms reject
-external startup explicitly. The built-in Adapter is unchanged.
-The usual private `XDG_RUNTIME_DIR` is required by the daemon. The plugin
-executable must be an explicit absolute or relative path containing `/`;
-there is no PATH discovery, manifest or installation mechanism. `-mpv` selects
-the mpv executable and is forwarded to the plugin as `-mpv executable`.
-Without `-playback-plugin`, the built-in Adapter remains available. Failure of
-an explicitly selected plugin never falls back to the built-in Adapter.
-
-In another terminal, use the existing client:
-
-```sh
-go run ./cmd/dfmpc queue add /absolute/path/first.flac
-go run ./cmd/dfmpc queue add /absolute/path/second.flac
-go run ./cmd/dfmpc queue list
-go run ./cmd/dfmpc queue play 1
-go run ./cmd/dfmpc next
-go run ./cmd/dfmpc previous
-go run ./cmd/dfmpc pause
-go run ./cmd/dfmpc resume
-go run ./cmd/dfmpc seek 10
-go run ./cmd/dfmpc status
-go run ./cmd/dfmpc stop
-```
-
-Use the actual entry IDs returned by add/list. Stop the daemon with SIGINT or
-SIGTERM. The plugin shuts down mpv before acknowledging `plugin.shutdown`.
-Do not launch the plugin as an interactive CLI: stdin/stdout are protocol-only;
-stderr carries diagnostics. mpv stdout is not forwarded to the protocol stream.
+`-playback-plugin` is required before runtime resources are created. Arguments
+are repeatable, ordered literal strings; there is no shell splitting/expansion.
+The daemon no longer accepts `-mpv` and has no builtin fallback or default.
+Linux process supervision and a private XDG_RUNTIME_DIR are required. stdin/stdout
+belong to the protocol; stderr carries diagnostics. No discovery or installation
+is performed. Use dfmpc for existing queue/playback commands.
 
 ## Private protocol, experimental version 1
 
@@ -166,30 +131,18 @@ buffered replies/no replay, concurrent Close, and TERM-resistant descendants.
 The test process temporarily acts as a subreaper to assert and reap orphaned
 children without depending on the host/container PID 1; production does not.
 
-The existing daemon tests still run built-in and external paths with two FLAC
-files, queue navigation, pause/resume/seek/stop and normal socket cleanup.
-Additional real-mpv tests kill or SIGSTOP the plugin during WAV/null-output
-playback, verify mpv termination, and verify that daemon.info and queue.list
-continue to work while failed Stop/Status/Play remain errors. Real audio tests
-skip when required tools are absent. Automated audio output is null; the
-operator separately confirmed MP3 playback and CLI commands after A.
-
-## Independent C2 binary verification
-
-Build the independent plugin in its own checkout, then pass its absolute path
-using the existing `dfmpd -playback-plugin /path/to/dfmpd-playback-mpv` argument.
-The daemon's default and `-mpv` forwarding are unchanged.
-
-To exercise an independently built binary with the host's real-mpv tests:
+Normal tests use fake SDK subprocesses and require neither mpv nor another
+checkout. Real media integration is opt-in and explicitly skips when no binary
+is supplied:
 
 ```sh
 GOWORK=off DFMPD_TEST_PLAYBACK_PLUGIN=/absolute/path/dfmpd-playback-mpv \
-  go test ./cmd/dfmpd ./internal/playback/plugin \
-  -run 'TestRealFLACQueue|TestRealMPVFailureRecovery' -count=1 -v
+ go test -race ./cmd/dfmpd ./internal/playback/plugin \
+ -run 'TestDaemonLifecycle|TestRealFLACQueue|TestRealMPVFailureRecovery' -count=1 -v
 ```
 
-This opt-in test variable requires an absolute executable path. With it unset,
-tests continue to build the retained in-tree plugin; no `workspace/` checkout
-is required. The tests use null audio and verify playback/queue operations,
-normal cleanup and SIGKILL/SIGSTOP recovery. C3 will address duplicated mpv
-implementations and command/argument ownership separately.
+With mpv and FFmpeg available this covers FLAC queue navigation, pause/resume,
+seek/stop, client reconnect, signals, normal cleanup and crash/stall recovery
+using null audio. mpv-specific loaded-path assertions are restricted to these
+integration tests. A normal test pass with these cases skipped does not prove
+host/plugin compatibility.

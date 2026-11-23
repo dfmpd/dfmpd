@@ -12,43 +12,42 @@ import (
 
 	"github.com/dfmpd/dfmpd/internal/core"
 	"github.com/dfmpd/dfmpd/internal/ipc"
-	"github.com/dfmpd/dfmpd/internal/playback"
-	"github.com/dfmpd/dfmpd/internal/playback/mpv"
 	"github.com/dfmpd/dfmpd/internal/playback/plugin"
 	"github.com/dfmpd/dfmpd/internal/source"
 	"github.com/dfmpd/dfmpd/internal/source/local"
 )
 
 func main() {
-	executable := flag.String("mpv", "mpv", "mpv executable")
-	pluginPath := flag.String("playback-plugin", "", "explicit Playback plugin executable path (default: built-in mpv)")
+	var args pluginArgs
+	flag.Var(&args, "playback-plugin-arg", "argument passed verbatim to Playback plugin (repeatable)")
+	pluginPath := flag.String("playback-plugin", "", "explicit Playback plugin executable path (required)")
 	flag.Parse()
 	if flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: dfmpd [-mpv executable] [-playback-plugin path]")
+		fmt.Fprintln(os.Stderr, "usage: dfmpd -playback-plugin path [-playback-plugin-arg=value ...]")
 		os.Exit(2)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := runWithPlugin(ctx, *executable, *pluginPath); err != nil {
+	if err := runWithPlugin(ctx, *pluginPath, args...); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
-func run(ctx context.Context, executable string) (err error) {
-	return runWithPlugin(ctx, executable, "")
-}
-func runWithPlugin(ctx context.Context, executable, pluginPath string) (err error) {
+
+type pluginArgs []string
+
+func (a *pluginArgs) String() string         { return fmt.Sprint([]string(*a)) }
+func (a *pluginArgs) Set(value string) error { *a = append(*a, value); return nil }
+func runWithPlugin(ctx context.Context, pluginPath string, args ...string) (err error) {
+	if pluginPath == "" {
+		return errors.New("-playback-plugin is required")
+	}
 	socket, err := ipc.Listen(os.Getenv("XDG_RUNTIME_DIR"))
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, socket.Close()) }()
-	var adapter playback.Adapter
-	if pluginPath == "" {
-		adapter, err = mpv.Open(ctx, executable)
-	} else {
-		adapter, err = plugin.Open(ctx, pluginPath, "-mpv", executable)
-	}
+	adapter, err := plugin.Open(ctx, pluginPath, args...)
 	if err != nil {
 		return err
 	}

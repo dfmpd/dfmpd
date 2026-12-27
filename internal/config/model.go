@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/dfmpd/dfmpd/internal/connector"
 	"io"
 	"os"
 	"path/filepath"
@@ -30,21 +31,25 @@ type Boot struct {
 	} `json:"files"`
 }
 type Implementation struct {
-	Kind         string `json:"kind"`
-	Executable   string `json:"executable"`
-	ExpectedName string `json:"expected_name" toml:"expected_name"`
+	Categories   map[string]int `json:"categories,omitempty"`
+	Kind         string         `json:"kind"`
+	Executable   string         `json:"executable"`
+	ExpectedName string         `json:"expected_name" toml:"expected_name"`
 }
 type Instance struct {
-	Implementation string   `json:"implementation"`
-	Args           []string `json:"args"`
-	Config         string   `json:"config"`
+	Settings       json.RawMessage `json:"settings,omitempty" toml:"-"`
+	Implementation string          `json:"implementation"`
+	Args           []string        `json:"args"`
+	Config         string          `json:"config"`
 }
 type Registry struct {
 	Implementations map[string]Implementation `json:"implementations"`
 	Instances       map[string]Instance       `json:"instances"`
 }
 type Daemon struct {
-	Playback struct {
+	SourceInstance string   `json:"source_instance,omitempty" toml:"source_instance"`
+	Connectors     []string `json:"connectors,omitempty"`
+	Playback       struct {
 		Instance string `json:"instance"`
 	} `json:"playback"`
 }
@@ -66,9 +71,11 @@ type Overrides struct {
 	Args       *[]string
 }
 type Selection struct {
-	Instance     string
-	Command      Command
-	ExpectedName string
+	DefaultSource string
+	Connectors    []connector.Options
+	Instance      string
+	Command       Command
+	ExpectedName  string
 }
 
 func Read(path string) ([]byte, error) {
@@ -165,7 +172,7 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		return selected, errors.New("unsupported ConfigLang version")
 	}
 	for id, impl := range r.Registry.Implementations {
-		if !name(id) || impl.Kind != "playback" || impl.Executable == "" || impl.ExpectedName == "" {
+		if !name(id) || (impl.Kind != "playback" && impl.Kind != "connector") || impl.Executable == "" || impl.ExpectedName == "" {
 			return selected, errors.New("invalid or unsupported implementation registration")
 		}
 	}
@@ -176,7 +183,7 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		if _, ok := r.Registry.Implementations[in.Implementation]; !ok {
 			return selected, errors.New("instance references unknown implementation")
 		}
-		if in.Config != "" {
+		if (in.Config != "" || len(in.Settings) > 0) && r.Registry.Implementations[in.Implementation].Kind == "playback" {
 			return selected, errors.New("instance config transfer is not supported yet; use args")
 		}
 	}
@@ -189,7 +196,10 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		return selected, errors.New("selected Playback instance is not registered")
 	}
 	impl := r.Registry.Implementations[in.Implementation]
-	selected = Selection{Instance: id, Command: Command{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...)}, ExpectedName: impl.ExpectedName}
+	if impl.Kind != "playback" {
+		return selected, errors.New("selected Playback instance has wrong kind")
+	}
+	selected = Selection{DefaultSource: r.Daemon.SourceInstance, Instance: id, Command: Command{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...)}, ExpectedName: impl.ExpectedName}
 	if o.Executable != nil {
 		if *o.Executable == "" {
 			return selected, errors.New("empty executable override")
@@ -203,7 +213,93 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 	if o.Args != nil {
 		selected.Command.Args = append([]string{}, (*o.Args)...)
 	}
+	seen := map[string]bool{}
+	if len(r.Daemon.Connectors) > 16 {
+		return Selection{}, errors.New("connector instance limit exceeded")
+	}
+	for _, id := range r.Daemon.Connectors {
+		if seen[id] || id == "local" {
+			return Selection{}, errors.New("duplicate or reserved connector instance")
+		}
+		seen[id] = true
+		in, ok := r.Registry.Instances[id]
+		if !ok {
+			return Selection{}, errors.New("connector instance not registered")
+		}
+		impl := r.Registry.Implementations[in.Implementation]
+		if impl.Kind != "connector" || len(impl.Categories) == 0 {
+			return Selection{}, errors.New("connector kind/capabilities required")
+		}
+		for category, version := range impl.Categories {
+			switch category {
+			case "source", "metadata", "artwork", "lyrics":
+			default:
+				return Selection{}, errors.New("unsupported connector category")
+			}
+			if version != 1 {
+				return Selection{}, errors.New("unsupported category version")
+			}
+		}
+		settings := in.Settings
+		if len(settings) == 0 {
+			if in.Config != "" {
+				return Selection{}, errors.New("ConfigLang did not parse instance settings")
+			}
+			settings = json.RawMessage(`{}`)
+		}
+		var object map[string]json.RawMessage
+		if json.Unmarshal(settings, &object) != nil || object == nil {
+			return Selection{}, errors.New("instance settings must be an object")
+		}
+		selected.Connectors = append(selected.Connectors, connector.Options{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...), ExpectedName: impl.ExpectedName, InstanceID: id, Settings: settings, Required: impl.Categories})
+	}
+	if selected.DefaultSource != "" {
+		found := false
+		for _, o := range selected.Connectors {
+			if o.InstanceID == selected.DefaultSource && o.Required["source"] == 1 {
+				found = true
+			}
+		}
+		if !found {
+			return Selection{}, errors.New("default source is not an active Source instance")
+		}
+	}
 	return selected, nil
+}
+
+// ParseInstanceFiles is used by the first-party TOML ConfigLang, not by the
+// daemon. Plugins receive canonical values rather than parsing file formats.
+func ParseInstanceFiles(r *Response, base string) error {
+	for id, in := range r.Registry.Instances {
+		if in.Config == "" {
+			continue
+		}
+		if r.Registry.Implementations[in.Implementation].Kind != "connector" {
+			return errors.New("settings require connector registration")
+		}
+		path := relative(base, in.Config)
+		info, e := os.Lstat(path)
+		if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+			return errors.New("instance settings must be a regular 0600 file")
+		}
+		data, e := Read(path)
+		if e != nil {
+			return errors.New("cannot read instance settings")
+		}
+		var values map[string]any
+		if e := TOML(data, &values); e != nil {
+			return e
+		}
+		if values == nil {
+			values = map[string]any{}
+		}
+		in.Settings, e = json.Marshal(values)
+		if e != nil {
+			return errors.New("instance settings are not portable")
+		}
+		r.Registry.Instances[id] = in
+	}
+	return nil
 }
 
 // Reject duplicate keys before typed decoding so last-value-wins cannot hide mistakes.

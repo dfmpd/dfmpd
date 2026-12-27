@@ -5,10 +5,10 @@
 >
 > Please don't mention MPD anymore. PLEASE.
 
-**Status:** M0–M3 and external Playback milestones A/B/C1/C2/C3 implemented; later milestones remain design drafts\
-**Last updated:** 2026-11-23\
+**Status:** Linux Navidrome-client path implemented: composite Source/Metadata/Artwork/Lyrics, CLI, observed state/events, HTTP mpv/volume, independent MPRIS; remaining capabilities are tracked below\
+**Last updated:** 2026-12-26\
 **Implementation language:** Go  
-**Repository starting point:** `LICENSE`, `README.md`, `go.mod` (implementation not started)
+**Historical repository starting point:** `LICENSE`, `README.md`, `go.mod`
 
 ## 0. Purpose and non-goals
 
@@ -60,6 +60,8 @@ The short-term aim is to play one local audio file through an mpv backend, contr
 |---|---|---|
 | **Source** | Local, Navidrome/OpenSubsonic, YouTube | Discover/search/list media, identify items, and resolve an item to playable media details. |
 | **Playback** | mpv initially; other engines later | Start/load/play/pause/seek/stop and report playback state; own decoder/output interaction. |
+| **Metadata** | Navidrome, future MusicBrainz | Return provider observations and matching candidates separately from adoption policy. |
+| **Artwork** | Navidrome, future Cover Art Archive | Enumerate and transfer subject-specific image representations without exposing authenticated URLs. |
 | **Lyrics** | Navidrome, LRCLIB | Resolve plain or synchronized lyrics for a media identity and metadata. |
 | **Player** (frontend/client) | CLI, TUI, GUI-Go, MPRIS | Translate user/external actions into core commands; subscribe to state/events. **Player** is DFMPD's chosen category label, *not* the audio decoding engine. |
 | **ConfigLang** | TOML initially; others possible | Parse configuration syntax into a canonical, schema-validated configuration model. |
@@ -180,7 +182,7 @@ A future **`dfmpd-plugin`** manager/CLI is envisioned for installing, inspecting
 - The daemon parses only bootstrap TOML. ConfigLang parses the remaining configuration into a canonical model validated by the daemon. This is the explicit bootstrap exception to section 1's parser separation.
 - Bootstrap directly identifies the ConfigLang executable/arguments and the plugin-registration and daemon-configuration files. ConfigLang startup must not depend on registration that requires that same parser to read.
 - The first official ConfigLang will support TOML. The other configuration files are not TOML-fixed: bootstrap explicitly pairs them with a parser; do not infer the parser from extensions. Initially use one ConfigLang for both files.
-- Keep bootstrap, plugin registration and daemon settings as separate responsibilities/files. Store optional per-instance configuration under `plugins/<kind>/` in the configuration directory. Do not require empty placeholder directories.
+- Keep bootstrap, plugin registration and daemon settings as separate responsibilities/files. Reference optional per-instance configuration explicitly. Composite instances need not duplicate settings under category-specific directories; do not require empty placeholder directories.
 - Executable binaries are separate from configuration. Registration references explicit paths; no mandatory managed binary directory, automatic discovery or installation is introduced initially.
 - Apply CLI overrides only to explicitly specified fields after loading configuration; bootstrap-selection arguments apply before loading. Unspecified fields retain configuration values.
 
@@ -200,14 +202,14 @@ Selecting another instance selects its own executable reference, arguments and
 settings; it must not inherit the previous instance's arguments. Explicit argument
 overrides replace the selected instance's complete array, with an explicit way
 to clear it. Changing an instance's executable temporarily is distinct from
-selecting a different instance. CLI flag spellings remain to be designed.
+selecting a different instance. Implemented flags are documented in docs/configuration.md.
 
 Registering an instance does not start it. Initially select one Playback instance
 at daemon startup and keep it for the session. No runtime switching, simultaneous
 Playback outputs, preset inheritance or process multiplexing is included. Future
 activation uses one process per instance, fitting the existing isolated proxy and
-bounded supervision. Source instances may eventually run concurrently, but their
-external protocol and startup policy are separate future work.
+bounded supervision. Activated connector instances now run concurrently with
+source/metadata/artwork/lyrics sharing each instance session; instance processes remain separate.
 
 Source Media Identity's `SourceID` identifies the configured Source instance,
 not the shared binary. Treat it as stable: renaming/reusing it for another server
@@ -255,8 +257,8 @@ ignoring it. ConfigLang-specific bootstrap settings must not introduce a cycle.
 ### 7.3 Remaining design and implementation tasks
 
 The initial experimental contract and CLI are documented in
-`docs/configuration.md`. Initial support is Playback-only; general categories
-and instance-settings transfer remain deferred.
+`docs/configuration.md`. Playback v1 is preserved; connector registrations and
+canonical private instance settings now use the separate connector v2 boundary.
 
 - [x] Define bootstrap TOML fields/versioning, parser dependency and validation, including duplicate/unknown keys and limits.
 - [x] Define ConfigLang input/output, canonical model, finite deadlines, errors and cleanup.
@@ -264,14 +266,14 @@ and instance-settings transfer remain deferred.
 - [x] Define path resolution: proposed file-relative paths for configuration and working-directory-relative CLI paths. Treat arbitrary plugin arguments literally, without shell expansion or guessing which arguments are paths.
 - [x] Implement registration/instance reference validation and startup-only Playback selection using existing supervision; leave discovery/install/reload and runtime switching for later.
 - [x] Define and test explicit array clearing and instance-scoped CLI overrides.
-- [ ] Design instance-settings transfer and compatibility in the SDK before implementing the example's `config` support.
+- [x] Define connector instance-settings transfer in SDK v2 and implement ConfigLang config files; keep Playback v1 settings rejection explicit.
 - [x] Test shared implementations with distinct instances, correct argument/settings isolation, invalid references and capability mismatches, plus unchanged failure/timeout semantics.
 
 Configuration now requires a validated registered instance and supports explicit
 CLI field overrides. The first-party TOML parser runs as
 `cmd/dfmpd-configlang-toml` using a separate one-shot process; its repository split
-is deferred. Only Playback registrations are implemented. ConfigLang remains bootstrap-owned;
-Source/Lyrics externalization and general plugin management are not prerequisites.
+is deferred. Playback and composite connector registrations are implemented.
+ConfigLang remains bootstrap-owned; general discovery/install/reload remains deferred.
 
 ## 8. Proposed repository layout (evolves with actual code)
 
@@ -293,7 +295,7 @@ dfmpd/
 └── go.mod
 ```
 
-**This tree is a suggested destination, not a request to create placeholder directories now.** Add packages only when code needs them. Playback SDK and mpv implementation are independent repositories; other plugin categories remain future work.
+**This tree is a suggested destination, not a request to create placeholder directories now.** Add packages only when code needs them. Playback SDK and mpv implementation are independent repositories; composite information/source connectors and an independent MPRIS Player are now implemented.
 
 ## 9. Delivery milestones
 
@@ -469,7 +471,7 @@ SDK/Core/Queue/public IPC contracts are unchanged. No discovery/restart is added
 
 ### M4 — First remote/alternative plugin
 
-- [ ] Navidrome/OpenSubsonic Source as the first target (depending on priorities).
+- [x] Navidrome/OpenSubsonic Source with search/paging/private raw-stream resolution in the independent composite connector.
 - [ ] Check descriptor expiry and authentication behavior.
 - [ ] Validate source/playback capabilities and revise data contracts before freezing them.
 - [x] Begin external-process plugin proof of concept: Playback-only milestone A above; broader lifecycle remains deferred.
@@ -478,8 +480,9 @@ SDK/Core/Queue/public IPC contracts are unchanged. No discovery/restart is added
 
 ### M5 — Lyrics + external Players
 
-- [ ] Navidrome/LRCLIB lyrics provider(s), priority/fallback strategy.
-- [ ] `dfmpd-mpris` bridge as a separate client.
+- [x] Navidrome Lyrics: version-negotiated independent main/pronunciation/translation layers and immutable chunked documents.
+- [ ] LRCLIB and cross-provider priority/matching policy.
+- [x] Independent `dfmpd-mpris` Player over public client IPC; real private-D-Bus E2E passed.
 - [ ] Independent `dfmpc-tui` and/or GUI clients depending on which device reaches prototype stage first.
 
 ### M6 — Standalone plugins and device integration
@@ -500,7 +503,7 @@ Milestone numbers describe dependencies, **not promised release versions**.
 - `dfmpc` does not start or manage the daemon. `dfmpd` runs in the foreground without self-daemonization; future management uses a systemd user service.
 - Unix-domain sockets for the initial DFMPD client IPC transport, separate from Playback mpv JSON IPC.
 - No inherent MPD protocol compatibility.
-- Source / Playback / Lyrics / Player / ConfigLang modular categories.
+- Source / Playback / Metadata / Artwork / Lyrics / Player / ConfigLang modular categories.
 - mpv external process as first Playback backend.
 - Stable Media Identity in queue; late resolution to Descriptor.
 - Multiple Players can coexist; external process plugins are the long-term direction.
@@ -508,7 +511,7 @@ Milestone numbers describe dependencies, **not promised release versions**.
 
 ### Tentative / to validate
 
-- Future client protocol evolution/versioning; the implemented socket and framing are documented in `cmd/dfmpd/README.md`. Playback uses the experimental SDK stdio protocol; other plugin-category contracts remain undecided.
+- Future client protocol evolution/versioning; the implemented socket and framing are documented in `cmd/dfmpd/README.md`. Playback uses the experimental SDK v1 stdio protocol; composite connectors use v2 with category-v1 DTOs. Player uses the separate public IPC contract.
 - Detailed plugin ABI, manifest, schema, security model, process supervisor.
 - ConfigLang wire contract, bootstrap field details and final configuration schema (agreed responsibilities and instance model are in section 7).
 - Media Descriptor schema and delivery transport.
@@ -517,6 +520,37 @@ Milestone numbers describe dependencies, **not promised release versions**.
 - Resource limits, caching, offline-first behavior and cross-platform support.
 
 ## 11. Immediate next action
+
+### Foundation work after the local repository reorganization
+
+The independent checkouts now live side by side under the non-Git development
+root: `Core/`, `SDK/`, `MPV/`. Earlier `workspace/` paths above are historical.
+The local root `PLAN.md` records the agreed cross-project direction; it is not
+part of this repository. Metadata/Artwork foundations precede Navidrome Source.
+
+- [x] Add an experimental SDK connector v2 contract alongside unchanged Playback v1: private settings, multiple category capabilities, bounded concurrent RPC, direct Metadata and bounded Artwork APIs.
+- [x] Add an internal host session with pending-ID routing, per-instance reference validation, host-assigned provenance, request-local errors and finite process cleanup.
+- [x] Share Linux process supervision with existing Playback while preserving its portable errors and tests.
+- [x] Integrate ConfigLang composite registration, private canonical settings and explicit instance activation with the daemon.
+- [x] Add public information/discovery IPC/CLI outside the playback worker, provider/Player image caches and source-supplied current Metadata.
+- [ ] Cross-provider adoption policy and daemon-wide shared artwork cache.
+- [x] Initialize the independent Navidrome connector with Metadata/Artwork and verify real-server compatibility through the host session (explicit opt-in live test).
+- [x] Extend Navidrome with Source/Lyrics and expose active instances/current information through daemon and CLI.
+- [ ] Publish the new SDK when authorized; remove the temporary `../SDK` replace and verify Core without adjacent checkouts.
+
+- [x] Add optional Playback v1 HTTP/volume/duration/end-reason capabilities while preserving legacy methods.
+- [x] Resolve outside the Core worker with intent-token validation, retire private relay routes on replacement/stop and retain uncertain outcomes.
+- [x] Implement shared observations, snapshot/subscription API, generation-safe seeks, CLI current information and natural-end queue advance.
+- [x] Add independent MPRIS Player using only public API; verify actual Navidrome-to-mpv E2E with race-built binaries and null audio.
+- [ ] Audible-output and additional real-server/account acceptance; separate-account fixture coverage is implemented.
+
+See `docs/connector.md`, `docs/player-api.md` and `docs/configuration.md` for
+current contracts. GUI configuration persistence, HA/MA, generic discovery and
+other OS implementations remain deferred. Foundation SETUP.md contains setup
+and the opt-in real E2E script. M0–M3 descriptions above record their original
+behavior; current additions are listed here.
+
+### Earlier next-action notes (historical context)
 
 M0–M3 and external Playback A/B/C1/C2/C3 are implemented. Playback is now
 external-only. Next design configuration/bootstrap, ConfigLang and registered
@@ -530,3 +564,22 @@ frozen. Keep this document as a living plan and distinguish validated behavior
 from future ambitions.
 
 *Let it rip!*
+
+### Runtime connector switching
+
+- [x] Trusted-config reload with staged initialization, atomic Core registry swap and no Playback restart.
+- [x] Default Source selection via CLI/IPC, optional persistent source_instance and discovery shorthand.
+- [x] Preserve queued account identities; refuse replacement/removal of referenced instances.
+- [x] Failed reload retains active sessions; leases drain in-flight requests before process cleanup.
+- [x] Deterministic transaction tests and real-server null-audio reload/switch E2E.
+- [ ] Validate switching between distinct real accounts/servers (current live fixture uses one account with separate instance IDs).
+
+### Transport lifecycle and daily operation
+
+- [x] Separate selection, session lifetime, transition, stop reason and uncertain outcomes.
+- [x] Stop wins over delayed Resolve; Resume cannot restart Stop/EOF; Start/Toggle share Core semantics.
+- [x] Preserve Pause intent while resolving and session visibility across natural queue advancement.
+- [x] Expose session/seek observations and boot-aware SetPosition for independent Players.
+- [x] Human-readable status, read-only doctor and systemd user service definition.
+- [x] Track development setup/E2E helpers under contrib/development.
+- [ ] Desktop/login-service and audible-output acceptance on the target machine.

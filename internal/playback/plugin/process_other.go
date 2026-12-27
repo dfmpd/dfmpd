@@ -3,12 +3,10 @@
 package plugin
 
 import (
-	"errors"
+	"github.com/dfmpd/dfmpd/internal/pluginprocess"
 	"os/exec"
 )
 
-func isolateProcess(*exec.Cmd) error {
-	return errors.New("external Playback process supervision requires Linux")
-}
-func observeExit(*exec.Cmd) error       { return errors.New("unsupported process supervision") }
-func signalGroup(*exec.Cmd, bool) error { return errors.New("unsupported process supervision") }
+func isolateProcess(cmd *exec.Cmd) error          { return pluginprocess.Isolate(cmd) }
+func observeExit(cmd *exec.Cmd) error             { return pluginprocess.ObserveExit(cmd) }
+func signalGroup(cmd *exec.Cmd, force bool) error { return pluginprocess.SignalGroup(cmd, force) }

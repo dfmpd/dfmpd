@@ -38,6 +38,7 @@ type Proxy struct {
 	cleanupErr  error
 	next        atomic.Uint64
 	closed      atomic.Bool
+	caps        capabilities
 	closeOnce   sync.Once
 	closeErr    error
 }
@@ -103,6 +104,7 @@ func OpenExpected(ctx context.Context, executable, expectedName string, args ...
 		_ = p.Close()
 		return nil, err
 	}
+	p.caps = info
 	return p, nil
 }
 
@@ -263,7 +265,18 @@ func (p *Proxy) command(ctx context.Context, method string, params any) error {
 	return nil
 }
 func (p *Proxy) Play(ctx context.Context, in playback.Input) error {
-	return p.command(ctx, "playback.play", sdk.Input{Location: in.Location})
+	if in.Kind == "http" {
+		found := false
+		for _, v := range p.caps.Inputs {
+			if v == "http" {
+				found = true
+			}
+		}
+		if !found {
+			return &playback.Error{Code: playback.Rejected, Message: "HTTP input unsupported"}
+		}
+	}
+	return p.command(ctx, "playback.play", sdk.Input{Location: in.Location, Kind: in.Kind})
 }
 func (p *Proxy) Pause(ctx context.Context) error { return p.command(ctx, "playback.pause", struct{}{}) }
 func (p *Proxy) Resume(ctx context.Context) error {
@@ -315,4 +328,20 @@ func (p *Proxy) Close() error {
 		}
 	})
 	return p.closeErr
+}
+
+func (p *Proxy) SetVolume(ctx context.Context, percent float64) error {
+	if percent < 0 || percent > 100 || math.IsNaN(percent) || math.IsInf(percent, 0) {
+		return &playback.Error{Code: playback.InvalidInput, Message: "invalid volume"}
+	}
+	found := false
+	for _, op := range p.caps.Operations {
+		if op == "volume" {
+			found = true
+		}
+	}
+	if !found {
+		return &playback.Error{Code: playback.Rejected, Message: "volume unsupported"}
+	}
+	return p.command(ctx, "playback.volume", sdk.VolumeParams{Percent: percent})
 }

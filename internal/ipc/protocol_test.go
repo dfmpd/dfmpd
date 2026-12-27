@@ -54,7 +54,13 @@ func (f *fakePlayer) Seek(ctx context.Context, _ float64) error        { return 
 func (f *fakePlayer) Status(context.Context) (playback.Status, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return playback.Status{State: playback.Idle, Idle: true, Paused: f.paused}, f.err
+	// Protocol transport fixtures represent a loaded track. Idle no-op behavior
+	// is tested separately in Core's transport transition tests.
+	state := playback.Playing
+	if f.paused {
+		state = playback.Paused
+	}
+	return playback.Status{State: state, Paused: f.paused}, f.err
 }
 func (f *fakePlayer) Close() error { return nil }
 

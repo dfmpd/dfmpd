@@ -1,0 +1,148 @@
+// Package delivery privately relays Source HTTP descriptors to local Playback.
+// It has no provider-specific authentication or API knowledge.
+package delivery
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dfmpd/dfmpd-sdk/source"
+)
+
+type route struct {
+	location string
+	headers  map[string]string
+}
+type Relay struct {
+	listener  net.Listener
+	server    *http.Server
+	client    *http.Client
+	transport *http.Transport
+	mu        sync.RWMutex
+	routes    map[string]route
+	slots     chan struct{}
+	once      sync.Once
+	closed    bool
+	closeErr  error
+}
+
+func New() (r *Relay, err error) {
+	listener, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		return nil, errors.New("open private delivery relay failed")
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 10 * time.Second
+	r = &Relay{listener: listener, transport: transport, client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, routes: map[string]route{}, slots: make(chan struct{}, 8)}
+	r.server = &http.Server{Handler: r, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
+	go r.server.Serve(listener)
+	return r, nil
+}
+func (r *Relay) Publish(d source.Descriptor) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return "", errors.New("delivery relay closed")
+	}
+	if len(r.routes) >= 128 {
+		return "", errors.New("delivery route limit reached")
+	}
+	var b [32]byte
+	if _, e := rand.Read(b[:]); e != nil {
+		return "", errors.New("create delivery token failed")
+	}
+	token := hex.EncodeToString(b[:])
+	headers := map[string]string{}
+	for k, v := range d.Headers {
+		headers[k] = v
+	}
+	r.routes[token] = route{location: d.Location, headers: headers}
+	return "http://" + r.listener.Addr().String() + "/" + token, nil
+}
+func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.Method != "GET" && req.Method != "HEAD" {
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	if len(req.URL.Path) < 2 {
+		http.NotFound(w, req)
+		return
+	}
+	r.mu.RLock()
+	route, ok := r.routes[req.URL.Path[1:]]
+	r.mu.RUnlock()
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	select {
+	case r.slots <- struct{}{}:
+		defer func() { <-r.slots }()
+	default:
+		http.Error(w, "busy", 503)
+		return
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), 6*time.Hour)
+	defer cancel()
+	upstream, e := http.NewRequestWithContext(ctx, req.Method, route.location, nil)
+	if e != nil {
+		http.Error(w, "delivery unavailable", 502)
+		return
+	}
+	for k, v := range route.headers {
+		upstream.Header.Set(k, v)
+	}
+	for _, name := range []string{"Range", "If-Range"} {
+		if v := req.Header.Get(name); v != "" {
+			upstream.Header.Set(name, v)
+		}
+	}
+	response, e := r.client.Do(upstream)
+	if e != nil {
+		http.Error(w, "delivery unavailable", 502)
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 && response.StatusCode != 206 && response.StatusCode != 416 {
+		http.Error(w, "delivery unavailable", 502)
+		return
+	}
+	for _, name := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"} {
+		if v := response.Header.Get(name); v != "" {
+			w.Header().Set(name, v)
+		}
+	}
+	w.WriteHeader(response.StatusCode)
+	if req.Method != "HEAD" {
+		_, _ = io.Copy(w, response.Body)
+	}
+}
+func (r *Relay) Close() error {
+	r.once.Do(func() {
+		r.closeErr = r.server.Close()
+		r.transport.CloseIdleConnections()
+		r.mu.Lock()
+		r.routes = map[string]route{}
+		r.closed = true
+		r.mu.Unlock()
+	})
+	return r.closeErr
+}
+
+func (r *Relay) Revoke(location string) {
+	prefix := "http://" + r.listener.Addr().String() + "/"
+	if !strings.HasPrefix(location, prefix) {
+		return
+	}
+	r.mu.Lock()
+	delete(r.routes, strings.TrimPrefix(location, prefix))
+	r.mu.Unlock()
+}

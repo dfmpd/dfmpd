@@ -10,6 +10,7 @@ import (
 	"math"
 	"path/filepath"
 
+	sdkprotocol "github.com/dfmpd/dfmpd-sdk/protocol"
 	"github.com/dfmpd/dfmpd/internal/core"
 	"github.com/dfmpd/dfmpd/internal/playback"
 )
@@ -118,10 +119,13 @@ func dispatch(ctx context.Context, c *core.Core, id json.RawMessage, method stri
 			return failure(id, -32602, "Invalid params")
 		}
 		return &response{JSONRPC: "2.0", ID: id, Result: struct {
-			APIVersion int  `json:"api_version"`
-			Batch      bool `json:"batch"`
-			Queue      bool `json:"queue"`
-		}{1, false, true}}
+			APIVersion    int  `json:"api_version"`
+			Batch         bool `json:"batch"`
+			Queue         bool `json:"queue"`
+			Player        bool `json:"player"`
+			Subscriptions bool `json:"subscriptions"`
+			Information   bool `json:"information"`
+		}{1, false, true, true, true, true}}
 	case "playback.play":
 		var p struct {
 			Location string `json:"location"`
@@ -177,6 +181,8 @@ type mediaFailure struct {
 	Message string `json:"message"`
 }
 type statusResult struct {
+	Duration *float64      `json:"duration_seconds,omitempty"`
+	Volume   *float64      `json:"volume_percent,omitempty"`
 	State    string        `json:"state"`
 	Idle     bool          `json:"idle"`
 	Paused   bool          `json:"paused"`
@@ -185,7 +191,7 @@ type statusResult struct {
 }
 
 func statusDTO(s playback.Status) statusResult {
-	out := statusResult{State: string(s.State), Idle: s.Idle, Paused: s.Paused, Position: s.Position}
+	out := statusResult{Duration: s.Duration, Volume: s.Volume, State: string(s.State), Idle: s.Idle, Paused: s.Paused, Position: s.Position}
 	if s.Failure != nil {
 		out.Failure = &mediaFailure{Kind: string(s.Failure.Code), Message: s.Failure.Message}
 	}
@@ -195,11 +201,17 @@ func operationError(id json.RawMessage, err error) *response {
 	kind, code, message := "internal", -32603, "Internal error"
 	var e *playback.Error
 	var queueErr *core.QueueError
+	var informationError *sdkprotocol.Error
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		kind, code, message = "timed_out", -32001, "Request timed out; outcome may be unknown"
 	case errors.Is(err, context.Canceled):
 		kind, code, message = "canceled", -32002, "Request canceled; outcome may be unknown"
+	case errors.As(err, &informationError):
+		kind, code, message = string(informationError.Code), -32020, "Information operation failed"
+		if informationError.Code == sdkprotocol.InvalidInput {
+			code, message = -32602, "Invalid params"
+		}
 	case errors.As(err, &queueErr):
 		kind, code, message = queueErr.Kind, -32010, queueErr.Message
 		if queueErr.Kind == "invalid_input" {

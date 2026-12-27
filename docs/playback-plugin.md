@@ -148,3 +148,18 @@ seek/stop, client reconnect, signals, normal cleanup and crash/stall recovery
 using null audio. mpv-specific loaded-path assertions are restricted to these
 integration tests. A normal test pass with these cases skipped does not prove
 host/plugin compatibility.
+
+## Additive Playback v1 extension (current development)
+
+Required original operations/local-file support remain unchanged. A backend may
+advertise input `http` and operation `volume`; the host must check each before use.
+Input.kind is optional (absent means local-file). playback.volume takes percent
+0..100. Status adds optional duration_seconds, volume_percent, end_reason.
+The independent mpv plugin implements these additions with TLS verification.
+The daemon relays private Source HTTP descriptors over opaque loopback URLs;
+public state/queues never carry those locations. Engine stderr is suppressed.
+
+Configured external Source/Lyrics and Player event APIs now exist; older deferred
+scope statements above describe the earlier milestone. See connector.md and
+player-api.md. The new SDK features are locally replaced during development and
+require publication/pinning before standalone-clone acceptance can be restored.

@@ -4,9 +4,10 @@ package playback
 import "context"
 
 // Input is a provisional playback location, not a media identity or Source
-// descriptor. M1 supports local files only; other delivery methods remain open.
+// descriptor. Local-file remains the default; typed HTTP is an optional negotiated extension.
 type Input struct {
 	Location string `json:"location"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 type State string
@@ -22,6 +23,9 @@ const (
 // Status describes observed backend state, not authoritative Core state.
 // A nil position means it is not currently available; values are in seconds.
 type Status struct {
+	Duration  *float64 `json:"duration_seconds,omitempty"`
+	Volume    *float64 `json:"volume_percent,omitempty"`
+	EndReason string   `json:"end_reason,omitempty"`
 	// Idle reports no active input; Paused records pause intent, even while idle.
 	Idle     bool     `json:"idle"`
 	Paused   bool     `json:"paused"`
@@ -76,4 +80,9 @@ type Adapter interface {
 	Seek(context.Context, float64) error
 	Status(context.Context) (Status, error)
 	Close() error
+}
+
+// VolumeAdapter is optional so existing adapters retain compatibility.
+type VolumeAdapter interface {
+	SetVolume(context.Context, float64) error
 }

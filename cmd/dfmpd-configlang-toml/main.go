@@ -36,6 +36,9 @@ func run(in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
+	if err := config.ParseInstanceFiles(&response, filepath.Dir(req.Plugins)); err != nil {
+		return err
+	}
 	data, err = json.Marshal(response)
 	if err != nil {
 		return err

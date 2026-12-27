@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""Opt-in real-library E2E. Never print credentials, URLs, titles, or lyrics.
+
+Uses a private D-Bus and runtime/config directory; does not alter desktop state.
+Audio is decoded by real mpv with null output unless --audio is explicit.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def credentials():
+    path = ROOT / '.env'
+    if path.stat().st_mode & 0o777 != 0o600:
+        raise RuntimeError('credentials file must have mode 0600')
+    values = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[7:]
+        key, value = line.split('=', 1)
+        value = value.strip()
+        if value.startswith('"'):
+            value = json.loads(value)
+        elif value.startswith("'") and value.endswith("'"):
+            value = value[1:-1]
+        values[key.strip()] = value
+    result = {'server': values['NAVIDROME_URL']}
+    if values.get('NAVIDROME_API_KEY'):
+        result['api_key'] = values['NAVIDROME_API_KEY']
+    else:
+        result.update(username=values['NAVIDROME_USERNAME'], password=values['NAVIDROME_PASSWORD'])
+    return result
+
+
+def write(path, text):
+    with open(path, 'x', opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+        f.write(text)
+
+
+def no_delivery(value):
+    if isinstance(value, dict):
+        if {'location', 'headers', 'password', 'api_key'} & value.keys():
+            raise RuntimeError('private delivery/settings appeared in public data')
+        for child in value.values():
+            no_delivery(child)
+    elif isinstance(value, list):
+        for child in value:
+            no_delivery(child)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--inside-bus', action='store_true')
+    parser.add_argument('--audio', action='store_true')
+    parser.add_argument('--race', action='store_true')
+    args = parser.parse_args()
+    if not args.inside_bus:
+        command = ['dbus-run-session', '--', sys.executable, str(Path(__file__).resolve()), '--inside-bus']
+        if args.audio:
+            command.append('--audio')
+        if args.race:
+            command.append('--race')
+        return subprocess.call(command)
+    stage = 'initialization'
+    processes = []
+    try:
+        settings = credentials()
+        with tempfile.TemporaryDirectory(prefix='dfmpd-e2e-') as temporary:
+            directory = Path(temporary)
+            binary = directory / 'bin'
+            binary.mkdir()
+            env = dict(os.environ, GOWORK='off')
+            if args.race:
+                env['GORACE'] = 'halt_on_error=1'
+            stage = 'build'
+            for repo, commands in [('Core', ['dfmpd', 'dfmpc', 'dfmpd-configlang-toml']), ('MPV', ['dfmpd-playback-mpv']), ('Navidrome', ['dfmpd-navidrome']), ('MPRIS', ['dfmpd-mpris'])]:
+                for command in commands:
+                    build = ['go', 'build'] + (['-race'] if args.race else []) + ['-o', str(binary / command), './cmd/' + command]
+                    r = subprocess.run(build, cwd=ROOT / repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    if r.returncode:
+                        raise RuntimeError('build failed: ' + command)
+            runtime = directory / 'runtime'
+            runtime.mkdir(mode=0o700)
+            env['XDG_RUNTIME_DIR'] = str(runtime)
+            wrapper = directory / 'mpv-wrapper'
+            mpv = shutil.which('mpv')
+            if not mpv:
+                raise RuntimeError('mpv not installed')
+            write(wrapper, '#!/bin/sh\nexec ' + json.dumps(mpv) + ('' if args.audio else ' --ao=null') + ' "$@"\n')
+            wrapper.chmod(0o700)
+            registration = '[implementations.mpv]\nkind="playback"\nexecutable=' + json.dumps(str(binary / 'dfmpd-playback-mpv')) + '\nexpected_name="dfmpd-playback-mpv"\n'
+            registration += '[instances.output]\nimplementation="mpv"\nargs=["-mpv",' + json.dumps(str(wrapper)) + ']\n'
+            registration += '[implementations.library]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-navidrome')) + '\nexpected_name="dfmpd-navidrome"\n'
+            registration += '[implementations.library.categories]\nsource=1\nmetadata=1\nartwork=1\nlyrics=1\n'
+            private = directory / 'account.toml'
+            write(private, ''.join(key + '=' + json.dumps(value) + '\n' for key, value in settings.items()))
+            for instance in ['home', 'second']:
+                registration += '[instances.' + instance + ']\nimplementation="library"\nconfig=' + json.dumps(str(private)) + '\n'
+            write(directory / 'plugins.toml', registration)
+            write(directory / 'dfmpd.toml', 'connectors=["home","second"]\n[playback]\ninstance="output"\n')
+            boot = directory / 'boot.toml'
+            write(boot, 'version=1\n[configlang]\nexecutable=' + json.dumps(str(binary / 'dfmpd-configlang-toml')) + '\n[files]\nplugins="plugins.toml"\ndaemon="dfmpd.toml"\n')
+            log = open(directory / 'daemon.log', 'wb')
+            daemon = subprocess.Popen([str(binary / 'dfmpd'), '-boot', str(boot)], env=env, stdout=subprocess.DEVNULL, stderr=log)
+            processes.append(daemon)
+
+            def cli(*command):
+                r = subprocess.run([str(binary / 'dfmpc'), '--json', *command], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+                if r.returncode:
+                    raise RuntimeError('CLI failed: ' + command[0])
+                result = json.loads(r.stdout)
+                no_delivery(result)
+                return result
+
+            stage = 'daemon startup'
+            socket = runtime / 'dfmpd' / 'control.sock'
+            deadline = time.monotonic() + 20
+            while not socket.exists():
+                if daemon.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError('daemon failed to start')
+                time.sleep(.05)
+            instances = cli('sources')
+            if {v['id'] for v in instances} != {'home', 'second'}:
+                raise RuntimeError('instance registration failed')
+            print('PASS: configured connector instances', flush=True)
+            stage = 'live connector reload and default selection'
+            daemon_pid = daemon.pid
+            registration += '[instances.personal]\nimplementation="library"\nconfig=' + json.dumps(str(private)) + '\n'
+            (directory / 'plugins.toml').write_text(registration)
+            (directory / 'dfmpd.toml').write_text('connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
+            reloaded = cli('reload')
+            if reloaded['added'] != ['personal']:
+                raise RuntimeError('live connector addition failed')
+            stage = 'select reloaded connector'
+            cli('use', 'personal')
+            stage = 'default instance search'
+            default_page = cli('search', '', '--limit', '1')
+            if not default_page['items'] or default_page['items'][0]['reference']['instance_id'] != 'personal' or daemon.pid != daemon_pid:
+                raise RuntimeError('runtime source selection failed')
+            print('PASS: reload and default account selection without daemon restart', flush=True)
+
+            stage = 'search'
+            page = cli('search', 'home', '', '--limit', '20')
+            if not page['items']:
+                raise RuntimeError('search returned no accessible tracks')
+            second = cli('search', 'second', '', '--limit', '1')
+            if not second['items'] or second['items'][0]['reference']['instance_id'] != 'second':
+                raise RuntimeError('second instance search failed')
+            choices = [v for v in page['items'] if (v['metadata'].get('duration_seconds') or 0) > 30]
+            if not choices:
+                choices = page['items']
+            candidate = choices[0]
+            lyrics_layers = 0
+            for item in choices[:10]:
+                doc = cli('lyrics', 'home', item['reference']['id'])
+                if doc['layers']:
+                    candidate = item
+                    lyrics_layers = len(doc['layers'])
+                    break
+            track = candidate['reference']['id']
+            # Re-run an actual nonempty search before queueing its matching result.
+            query = candidate['metadata'].get('title', '')
+            searched = cli('search', 'home', query, '--limit', '50')
+            matched = [v for v in searched['items'] if v['reference']['id'] == track]
+            if not matched:
+                raise RuntimeError('selected item could not be found by title search')
+            print('PASS: search, paging and instance routing', flush=True)
+            stage = 'queue and subscription'
+            added = cli('queue', 'add', 'home', track)
+            entry = added['entries'][0]['entry_id']
+            cli('queue', 'add', 'home', track)
+            cli('queue', 'add', 'second', track)
+            stage = 'referenced account removal protection'
+            (directory / 'dfmpd.toml').write_text('connectors=["second","personal"]\n[playback]\ninstance="output"\n')
+            rejected = subprocess.run([str(binary / 'dfmpc'), '--json', 'reload'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
+            if rejected.returncode == 0 or {v['id'] for v in cli('instances')} != {'home', 'second', 'personal'}:
+                raise RuntimeError('referenced account was removed')
+            (directory / 'dfmpd.toml').write_text('connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
+            print('PASS: queue references prevent account replacement/removal', flush=True)
+            queue = cli('queue', 'list', '--limit', '2')
+            if queue['total'] != 3 or queue['next_offset'] != 2:
+                raise RuntimeError('queue duplicates/paging failed')
+            watcher = subprocess.Popen([str(binary / 'dfmpc'), '--json', 'watch'], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+            processes.append(watcher)
+            pending = bytearray()
+
+            def event(timeout=10):
+                deadline = time.monotonic() + timeout
+                while b'\n' not in pending:
+                    if not select.select([watcher.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                        raise RuntimeError('event timeout')
+                    chunk = os.read(watcher.stdout.fileno(), 65536)
+                    if not chunk:
+                        raise RuntimeError('subscription disconnected')
+                    pending.extend(chunk)
+                line, _, rest = pending.partition(b'\n')
+                pending[:] = rest
+                value = json.loads(line)
+                no_delivery(value)
+                return value
+
+            initial = event()
+            cli('queue', 'play', entry)
+
+            def playing(timeout=25):
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    s = cli('state')
+                    if s['state'] == 'playing' and s.get('position_seconds') is not None:
+                        return s
+                    if s['state'] == 'failed':
+                        raise RuntimeError('playback failed')
+                    time.sleep(.1)
+                raise RuntimeError('playback did not start')
+
+            state = playing()
+            stage = 'source switch during playback'
+            cli('use', 'home')
+            cli('use', 'personal')
+            after_switch = cli('state')
+            if after_switch['boot_id'] != state['boot_id'] or after_switch['generation'] != state['generation'] or after_switch.get('current') != state.get('current'):
+                raise RuntimeError('source switch changed current playback')
+            print('PASS: account selection preserves current playback and queue', flush=True)
+
+            update = event()
+            if update['revision'] <= initial['revision']:
+                raise RuntimeError('event revisions did not advance')
+            print('PASS: queue -> private delivery -> real mpv playback -> events', flush=True)
+            stage = 'metadata/artwork/lyrics'
+            cli('metadata')
+            images = cli('artwork')
+            if images['items']:
+                r = subprocess.run([str(binary / 'dfmpc'), 'artwork', 'save', str(directory / 'cover')], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+                if r.returncode or not (directory / 'cover').stat().st_size:
+                    raise RuntimeError('artwork save failed')
+            lyric_document = cli('lyrics')
+            print('PASS: current Metadata/Artwork/Lyrics; layers=' + str(len(lyric_document['layers'])), flush=True)
+            stage = 'playback controls'
+            cli('volume', '20')
+            cli('pause')
+            if cli('state')['state'] != 'paused':
+                raise RuntimeError('pause failed')
+            cli('resume')
+            cli('seek', '5')
+            after = playing()
+            deadline = time.monotonic() + 10
+            while (after.get('position_seconds') or 0) < 4 and time.monotonic() < deadline:
+                time.sleep(.1)
+                after = cli('state')
+            if (after.get('position_seconds') or 0) < 4:
+                raise RuntimeError('seek did not take effect')
+            cli('next')
+            playing()
+            cli('previous')
+            playing()
+            print('PASS: volume/pause/resume/seek/next/previous', flush=True)
+            stage = 'MPRIS'
+            mpris = subprocess.Popen([str(binary / 'dfmpd-mpris')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            processes.append(mpris)
+
+            def playerctl(*command, check=True):
+                r = subprocess.run(['playerctl', '-p', 'dfmpd', *command], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+                if check and r.returncode:
+                    raise RuntimeError('MPRIS command failed')
+                return r
+
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                r = playerctl('status', check=False)
+                if r.returncode == 0 and r.stdout.strip() == b'Playing':
+                    break
+                if mpris.poll() is not None:
+                    raise RuntimeError('MPRIS exited')
+                time.sleep(.1)
+            else:
+                raise RuntimeError('MPRIS not available')
+            playerctl('pause')
+            deadline = time.monotonic() + 5
+            while cli('state')['state'] != 'paused':
+                if time.monotonic() > deadline:
+                    raise RuntimeError('MPRIS pause failed')
+                time.sleep(.05)
+            playerctl('play')
+            playing()
+            playerctl('position', '7')
+            playerctl('volume', '0.15')
+            playerctl('metadata')
+            if abs((cli('state').get('volume_percent') or 0) - 15) > 1:
+                raise RuntimeError('MPRIS volume was not applied')
+            if images['items']:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    art = playerctl('metadata', '--format', '{{mpris:artUrl}}', check=False)
+                    if art.returncode == 0 and art.stdout.strip().startswith(b'file://'):
+                        break
+                    time.sleep(.1)
+                else:
+                    raise RuntimeError('MPRIS artwork was not published')
+            duplicate = subprocess.run([str(binary / 'dfmpd-mpris')], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+            if duplicate.returncode == 0:
+                raise RuntimeError('duplicate MPRIS owner accepted')
+            print('PASS: MPRIS discovery/metadata/play/pause/seek/volume', flush=True)
+            stage = 'MPRIS stop/unpublish and Resume contract'
+            playerctl('stop')
+            deadline = time.monotonic() + 10
+            while playerctl('status', check=False).returncode == 0:
+                if time.monotonic() > deadline:
+                    raise RuntimeError('stopped session stayed published')
+                time.sleep(.05)
+            cli('resume')
+            stopped = cli('state')
+            if stopped['state'] != 'idle' or stopped['session_active']:
+                raise RuntimeError('Resume undid Stop')
+            cli('play')
+            restarted = playing()
+            if (restarted.get('position_seconds') or 0) > 3:
+                raise RuntimeError('Play did not restart stopped track from beginning')
+            deadline = time.monotonic() + 10
+            while playerctl('status', check=False).stdout.strip() != b'Playing':
+                if time.monotonic() > deadline:
+                    raise RuntimeError('new session did not republish')
+                time.sleep(.05)
+            print('PASS: Stop unpublishes, Resume stays stopped, Play restarts and republishes', flush=True)
+
+            stage = 'natural end advance'
+            state = cli('state')
+            duration = state.get('duration_seconds')
+            if duration and duration > 10:
+                old_entry = state['current']['entry_id']
+                cli('seek', str(duration - 1))
+                deadline = time.monotonic() + 20
+                while time.monotonic() < deadline:
+                    state = cli('state')
+                    if state.get('current', {}).get('entry_id') != old_entry and state['state'] == 'playing':
+                        break
+                    time.sleep(.1)
+                else:
+                    raise RuntimeError('natural end did not advance queue')
+                print('PASS: natural end advances queue once', flush=True)
+            stage = 'shutdown'
+            cli('stop')
+            daemon.send_signal(signal.SIGTERM)
+            if daemon.wait(timeout=15) != 0 or socket.exists():
+                raise RuntimeError('daemon/socket cleanup failed')
+            log.close()
+            print('PASS: stop, process cleanup and socket removal', flush=True)
+            stage = 'MPRIS reconnection'
+            log = open(directory / 'daemon.log', 'ab')
+            daemon = subprocess.Popen([str(binary / 'dfmpd'), '-boot', str(boot)], env=env, stdout=subprocess.DEVNULL, stderr=log)
+            processes.append(daemon)
+            deadline = time.monotonic() + 20
+            while not socket.exists():
+                if daemon.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError('daemon restart failed')
+                time.sleep(.05)
+            if cli('queue', 'list')['total'] != 0 or cli('state')['state'] == 'playing':
+                raise RuntimeError('commands replayed or queue silently persisted')
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if playerctl('status', check=False).returncode != 0:
+                    break
+                time.sleep(.1)
+            else:
+                raise RuntimeError('idle daemon remained published after reconnect')
+            print('PASS: MPRIS reconnect without replay', flush=True)
+            daemon.send_signal(signal.SIGTERM)
+            if daemon.wait(timeout=15) != 0:
+                raise RuntimeError('restarted daemon cleanup failed')
+            log.close()
+            print('E2E passed; output=' + ('system audio' if args.audio else 'null audio'), flush=True)
+            return 0
+    except Exception:
+        print('E2E failed during: ' + stage + ' (private diagnostics suppressed)', file=sys.stderr)
+        return 1
+    finally:
+        for process in reversed(processes):
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

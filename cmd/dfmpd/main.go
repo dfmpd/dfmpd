@@ -6,15 +6,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/dfmpd/dfmpd/internal/connector"
 	"os"
 	"os/signal"
+	"reflect"
 	"syscall"
 
 	"github.com/dfmpd/dfmpd/internal/config"
 	"github.com/dfmpd/dfmpd/internal/core"
 	"github.com/dfmpd/dfmpd/internal/ipc"
+	"github.com/dfmpd/dfmpd/internal/library"
 	"github.com/dfmpd/dfmpd/internal/playback/plugin"
-	"github.com/dfmpd/dfmpd/internal/source"
 	"github.com/dfmpd/dfmpd/internal/source/local"
 )
 
@@ -73,7 +75,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if err := runSelected(ctx, selected); err != nil {
+	loader := func(ctx context.Context) ([]connector.Options, string, error) {
+		next, e := config.Load(ctx, path, overrides)
+		if e != nil {
+			return nil, "", errors.New("configuration reload failed")
+		}
+		if next.Instance != selected.Instance || next.ExpectedName != selected.ExpectedName || !reflect.DeepEqual(next.Command, selected.Command) {
+			return nil, "", errors.New("Playback changes require daemon restart")
+		}
+		return next.Connectors, next.DefaultSource, nil
+	}
+	if err := runSelectedWithReload(ctx, selected, loader); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -89,7 +101,10 @@ func runWithPlugin(ctx context.Context, pluginPath string, args ...string) (err 
 	}
 	return runSelected(ctx, config.Selection{Command: config.Command{Executable: pluginPath, Args: args}})
 }
-func runSelected(ctx context.Context, selected config.Selection) (err error) {
+func runSelected(ctx context.Context, selected config.Selection) error {
+	return runSelectedWithReload(ctx, selected, nil)
+}
+func runSelectedWithReload(ctx context.Context, selected config.Selection, loader library.Loader) (err error) {
 	socket, err := ipc.Listen(os.Getenv("XDG_RUNTIME_DIR"))
 	if err != nil {
 		return err
@@ -99,8 +114,23 @@ func runSelected(ctx context.Context, selected config.Selection) (err error) {
 	if err != nil {
 		return err
 	}
-	session := core.NewWithSources(ctx, adapter, map[string]source.Resolver{local.ID: local.Resolver{}})
+	collection, err := library.Open(ctx, selected.Connectors)
+	if err != nil {
+		_ = adapter.Close()
+		return err
+	}
+	defer func() { err = errors.Join(err, collection.Close()) }()
+	collection.SetLoader(loader)
+	if selected.DefaultSource != "" {
+		if e := collection.Select(selected.DefaultSource); e != nil {
+			_ = adapter.Close()
+			return e
+		}
+	}
+	resolvers := collection.Resolvers()
+	resolvers[local.ID] = local.Resolver{}
+	session := core.NewObserved(ctx, adapter, resolvers)
 	defer func() { err = errors.Join(err, session.Close()) }()
 	fmt.Fprintln(os.Stderr, "dfmpd listening on", socket.Path())
-	return ipc.Serve(ctx, socket.UnixListener, session)
+	return ipc.ServeWithLibrary(ctx, socket.UnixListener, session, collection)
 }

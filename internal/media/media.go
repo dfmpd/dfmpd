@@ -17,8 +17,11 @@ type Metadata struct {
 
 // Descriptor is transient and private to the Source -> Playback path. It must
 // never be stored in a queue or serialized into public client state.
-// M3 supports local delivery only; other delivery/authentication remains open.
+// Local-file and HTTP are supported; Release is an internal resource callback,
+// never serialized into a plugin or client contract.
 type Descriptor struct {
+	Release  func()
+	Kind     string
 	Location string
 	Metadata Metadata
 }

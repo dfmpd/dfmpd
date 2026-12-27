@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dfmpd/dfmpd/internal/core"
+	"github.com/dfmpd/dfmpd/internal/library"
 )
 
 const (
@@ -24,6 +25,9 @@ const (
 // request uses the daemon context, not connection lifetime: disconnecting never
 // stops playback or rolls back an accepted operation. The caller owns Core.
 func Serve(ctx context.Context, listener net.Listener, c *core.Core) error {
+	return ServeWithLibrary(ctx, listener, c, nil)
+}
+func ServeWithLibrary(ctx context.Context, listener net.Listener, c *core.Core, l *library.Library) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
@@ -61,11 +65,14 @@ func Serve(ctx context.Context, listener net.Listener, c *core.Core) error {
 		go func() {
 			defer workers.Done()
 			defer func() { conn.Close(); mu.Lock(); delete(connections, conn); mu.Unlock() }()
-			serveConnection(ctx, conn, c)
+			serveLibraryConnection(ctx, conn, c, l)
 		}()
 	}
 }
 func serveConnection(ctx context.Context, conn net.Conn, c *core.Core) {
+	serveLibraryConnection(ctx, conn, c, nil)
+}
+func serveLibraryConnection(ctx context.Context, conn net.Conn, c *core.Core, l *library.Library) {
 	reader := bufio.NewReaderSize(conn, MaxMessageBytes)
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(ReadTimeout)); err != nil {
@@ -82,7 +89,10 @@ func serveConnection(ctx context.Context, conn net.Conn, c *core.Core) {
 		if ctx.Err() != nil {
 			return
 		}
-		out := handle(ctx, c, frame)
+		if serveSubscription(ctx, conn, c, frame) {
+			return
+		}
+		out := handleLibrary(ctx, c, l, frame)
 		if out != nil && writeResponse(conn, out) != nil {
 			return
 		}

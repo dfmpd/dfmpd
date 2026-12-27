@@ -34,7 +34,7 @@ func TestCommands(t *testing.T) {
 			}
 		}
 	}
-	for _, args := range [][]string{{}, {"seek", "NaN"}, {"seek", "-1"}, {"queue", "list", "--limit", "101"}, {"queue", "list", "--offset", "-1"}, {"start"}, {"play"}, {"pause", "extra"}} {
+	for _, args := range [][]string{{}, {"seek", "NaN"}, {"seek", "-1"}, {"queue", "list", "--limit", "101"}, {"queue", "list", "--offset", "-1"}, {"start"}, {"pause", "extra"}} {
 		if _, _, err := command(args); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
@@ -52,5 +52,44 @@ func TestNoDaemonStartup(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Fatal("unexpected stdout")
+	}
+}
+
+func TestRuntimeSourceCommands(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		method string
+	}{
+		{[]string{"use", "personal"}, "source.select"}, {[]string{"reload"}, "daemon.reload"},
+		{[]string{"search", "title"}, "source.search"}, {[]string{"browse"}, "source.browse"},
+		{[]string{"search", "home", "title", "--limit", "2"}, "source.search"},
+	} {
+		m, _, e := command(tc.args)
+		if e != nil || m != tc.method {
+			t.Fatalf("%v: %s %v", tc.args, m, e)
+		}
+	}
+	for _, args := range [][]string{{"use"}, {"reload", "extra"}, {"search"}, {"search", "a", "b", "c"}} {
+		if _, _, e := command(args); e == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
+func TestDoctorDoesNotStartDaemon(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "missing.sock")
+	var out, stderr bytes.Buffer
+	if e := run(t.Context(), []string{"--socket", socket, "--json", "doctor"}, &out, &stderr); e == nil {
+		t.Fatal("missing daemon reported healthy")
+	}
+	var report struct {
+		Connected bool   `json:"connected"`
+		Advice    string `json:"advice"`
+	}
+	if e := json.Unmarshal(out.Bytes(), &report); e != nil || report.Connected || report.Advice == "" {
+		t.Fatal("diagnostic missing", e)
+	}
+	if _, e := os.Stat(socket); !os.IsNotExist(e) {
+		t.Fatal("doctor started daemon")
 	}
 }

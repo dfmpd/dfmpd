@@ -25,7 +25,7 @@ Use the entry IDs returned by add/list. Relative paths are converted to absolute
 paths in the CLI; queue add does not validate file availability until playback.
 Repeated adds are independent queue entries. Next/previous work only while a
 queue item is playing; stop preserves selection, and `queue play ID` restarts it.
-There is no automatic advance or persistence.
+Observed natural EOF advances the queue in the daemon; queue persistence remains unimplemented.
 
 `play FILE` invokes the existing M2 direct playback API and clears selection on
 success, while retaining the queue. Selected/uncertain attempted entries cannot
@@ -40,7 +40,7 @@ go run ./cmd/dfmpc --socket /path/to/control.sock --json queue list
 
 Output is JSON (indented by default, compact with `--json`); errors go to stderr
 and produce a nonzero exit status. Each invocation makes one connection and
-request, with an eight-second total timeout and no automatic retry.
+request, with a fifteen-second total timeout and no automatic retry.
 A timeout or lost response does not prove the operation was not executed.
 Check queue outcome/selection and playback status before issuing another command.
 For pagination, follow `next_offset`; the actual page may be smaller than the
@@ -48,3 +48,40 @@ requested limit to respect the message-size limit.
 
 See [daemon protocol documentation](../dfmpd/README.md) for wire methods,
 limits and uncertainty semantics.
+
+## Navidrome and Player API
+
+Configured connector instances expose search and current information:
+
+```sh
+go run ./cmd/dfmpc sources
+go run ./cmd/dfmpc search home "title" --offset 0 --limit 20
+go run ./cmd/dfmpc queue add home ITEM_ID
+go run ./cmd/dfmpc queue play ENTRY_ID
+go run ./cmd/dfmpc state
+go run ./cmd/dfmpc volume 35
+go run ./cmd/dfmpc metadata
+go run ./cmd/dfmpc lyrics
+go run ./cmd/dfmpc artwork save /tmp/new-cover.png
+go run ./cmd/dfmpc watch
+```
+
+`browse INSTANCE` is the paged track list. `metadata/artwork/lyrics INSTANCE ITEM`
+queries another track directly. Lyrics chunks are assembled by the CLI; artwork
+save creates a new 0600 file and never overwrites one. `play` with no file starts
+or resumes the selected item; `toggle` is atomic PlayPause. `status` retains its
+legacy observed-backend output; `state` adds current item, metadata, generation
+and capabilities. Watch uses a dedicated connection until canceled.
+
+See [Player API](../../docs/player-api.md) and [configuration](../../docs/configuration.md).
+
+Runtime accounts: `dfmpc reload` activates connector changes from existing startup
+configuration; `dfmpc use personal` selects the default Source. Then
+`dfmpc search "title"` or `dfmpc browse` may omit the instance. Explicit instance
+arguments still work. This selection is daemon-wide, transient, and leaves
+current playback and queued identities unchanged. See docs/configuration.md.
+
+`dfmpc doctor` inspects an already-running daemon and prints service/log advice on
+failure. It never starts or restarts anything. `status`/`state` use human output;
+`--json` keeps machine-readable results. Stop preserves the selected item but
+Resume cannot start it; use Play to restart from the beginning.

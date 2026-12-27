@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dfmpd/dfmpd/internal/media"
@@ -60,6 +61,8 @@ type queueState struct {
 	attempted string
 	outcome   string
 	sources   map[string]source.Resolver
+	metadata  media.Metadata
+	releases  []func()
 }
 
 func (q *queueState) snapshot(offset, limit int) QueueResult {
@@ -95,6 +98,8 @@ func (q *queueState) directPlay(ctx context.Context, a playback.Adapter, input p
 	err := a.Play(ctx, input)
 	if err == nil && ctx.Err() == nil {
 		q.selected = ""
+		q.metadata = media.Metadata{}
+		q.releaseAll()
 		q.outcome = "none"
 		q.revision++
 	}
@@ -120,11 +125,28 @@ func (q *queueState) play(ctx context.Context, a playback.Adapter, index int) er
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	return q.playResolved(ctx, a, index, descriptor)
+}
+func (q *queueState) playResolved(ctx context.Context, a playback.Adapter, index int, descriptor media.Descriptor) error {
+	entry := q.entries[index]
 	// From this point even an error may follow partial backend execution.
 	q.uncertain(entry.EntryID)
-	err = a.Play(ctx, playback.Input{Location: descriptor.Location})
+	if descriptor.Release != nil {
+		q.releases = append(q.releases, descriptor.Release)
+	}
+	err := a.Play(ctx, playback.Input{Location: descriptor.Location, Kind: descriptor.Kind})
 	if err == nil && ctx.Err() == nil {
 		q.selected = entry.EntryID
+		q.metadata = descriptor.Metadata
+		previous := q.releases
+		q.releases = nil
+		for i, f := range previous {
+			if descriptor.Release != nil && i == len(previous)-1 {
+				q.releases = append(q.releases, f)
+			} else {
+				f()
+			}
+		}
 		q.attempted = ""
 		q.outcome = "accepted"
 		q.revision++
@@ -207,8 +229,83 @@ func (q *queueState) execute(ctx context.Context, a playback.Adapter, cmd Comman
 	return q.snapshot(0, 0), err
 }
 
-// Queue submits queue operations to the same worker used by playback commands.
+// Queue resolves outside the playback worker and commits only if the intent
+// token is still current. Failed resolution never changes the running media.
 func (c *Core) Queue(ctx context.Context, command Command) (QueueResult, error) {
-	out := c.submit(ctx, command)
+	if command.Operation != QueuePlay && command.Operation != QueueNext && command.Operation != QueuePrevious {
+		out := c.submit(ctx, command)
+		return out.queue, out.err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	command.Navigation = command.Operation
+	command.Operation = prepareQueue
+	prepared := c.submit(ctx, command)
+	if prepared.err != nil {
+		return QueueResult{}, prepared.err
+	}
+	defer func() { _ = c.submit(c.ctx, Command{Operation: finishResolve, IntentToken: prepared.token}) }()
+	c.sourceMu.RLock()
+	resolver := c.sources[prepared.entry.Identity.SourceID]
+	c.sourceMu.RUnlock()
+	if resolver == nil {
+		return QueueResult{}, queueError("source_unavailable", "source unavailable")
+	}
+	d, e := resolver.Resolve(ctx, prepared.entry.Identity.ItemID)
+	if e != nil {
+		if ctx.Err() != nil {
+			return QueueResult{}, ctx.Err()
+		}
+		return QueueResult{}, queueError("resolve_failed", "source could not resolve the item")
+	}
+	if e := ctx.Err(); e != nil {
+		if d.Release != nil {
+			d.Release()
+		}
+		return QueueResult{}, e
+	}
+	out := c.submit(ctx, Command{Operation: commitQueue, EntryID: prepared.entry.EntryID, Descriptor: &d, Generation: prepared.token})
 	return out.queue, out.err
+}
+func (q *queueState) releaseAll() {
+	for _, f := range q.releases {
+		f()
+	}
+	q.releases = nil
+}
+func (q *queueState) prepare(ctx context.Context, a playback.Adapter, cmd Command) (Entry, error) {
+	index := q.index(cmd.EntryID)
+	if cmd.Navigation == QueueNext || cmd.Navigation == QueuePrevious {
+		if q.outcome == "unknown" {
+			return Entry{}, queueError("outcome_unknown", "explicitly play before navigating")
+		}
+		index = q.index(q.selected)
+		if index < 0 {
+			return Entry{}, queueError("no_selection", "no queue entry selected")
+		}
+		if q.outcome != "accepted" {
+			return Entry{}, queueError("unsupported_state", "navigation requires accepted playback")
+		}
+		status, e := a.Status(ctx)
+		if e != nil {
+			return Entry{}, e
+		}
+		if status.State != playback.Playing || status.Paused || status.Idle {
+			return Entry{}, queueError("unsupported_state", "navigation requires playing state")
+		}
+		if cmd.Navigation == QueueNext {
+			index++
+		} else {
+			index--
+		}
+		if index < 0 || index >= len(q.entries) {
+			return Entry{}, queueError("queue_boundary", "no adjacent entry")
+		}
+	}
+	if index < 0 {
+		return Entry{}, queueError("not_found", "queue entry does not exist")
+	}
+	return q.entries[index], nil
 }

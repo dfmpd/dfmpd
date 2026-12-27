@@ -5,8 +5,7 @@ forks into the background nor installs/manages a service. Future systemd user
 service integration is separate work. M3 adds the independent `dfmpc` client,
 a Core-owned queue and a Local Source Resolver. External Playback is selected by
 configuration with optional CLI overrides; see
-[its documentation](../../docs/playback-plugin.md). Plugin management and event
-subscriptions are not implemented.
+[its documentation](../../docs/playback-plugin.md). Generic plugin management remains deferred. Player subscriptions and configured composite connectors are implemented; see [Player API](../../docs/player-api.md).
 
 ## Start and stop
 
@@ -214,3 +213,11 @@ M3 tests additionally cover concurrent queue clients, duplicate identities,
 bounded pagination, resolution failure and uncertain playback outcomes.
 With mpv and ffmpeg installed, two generated FLAC files exercise queue navigation
 and verify mpv's loaded path using null audio output; this is not audible testing.
+
+## Navidrome-client extension
+
+ConfigLang may activate multiple connector instances, sharing each process across
+Source/Metadata/Artwork/Lyrics. Core owns Queue/observations; provider APIs remain
+in independent connectors. See configuration.md and player-api.md for current
+methods, limits and setup. Old M2/M3 sections above record the original API;
+HTTP delivery, volume, state/events and information lookup are additive extensions.

@@ -21,21 +21,25 @@ import (
 )
 
 type Library struct {
-	sessions         map[string]*slot
-	mu               sync.Mutex
-	all              map[*slot]bool
-	closed           bool
-	selected         string
-	revision         uint64
-	reloadGate       chan struct{}
-	lifetime         context.Context
-	cancel           context.CancelFunc
-	loader           Loader
-	relay            *delivery.Relay
-	once             sync.Once
-	closeErr         error
-	allowUnavailable bool
-	credentials      credentials.Store
+	informationGate   chan struct{}
+	metadataProviders []string
+	informationCache  map[informationKey]cachedInformation
+	informationOrder  []informationKey
+	sessions          map[string]*slot
+	mu                sync.Mutex
+	all               map[*slot]bool
+	closed            bool
+	selected          string
+	revision          uint64
+	reloadGate        chan struct{}
+	lifetime          context.Context
+	cancel            context.CancelFunc
+	loader            Loader
+	relay             *delivery.Relay
+	once              sync.Once
+	closeErr          error
+	allowUnavailable  bool
+	credentials       credentials.Store
 }
 
 func Open(ctx context.Context, options []connector.Options) (*Library, error) {
@@ -47,7 +51,7 @@ func Open(ctx context.Context, options []connector.Options) (*Library, error) {
 // Initial attempts are parallel and bounded; retries remain explicit reloads.
 func OpenWithAvailability(ctx context.Context, options []connector.Options, allowUnavailable bool, stores ...credentials.Store) (*Library, error) {
 	lifetime, cancel := context.WithCancel(context.Background())
-	l := &Library{sessions: map[string]*slot{}, all: map[*slot]bool{}, reloadGate: make(chan struct{}, 1), lifetime: lifetime, cancel: cancel, revision: 1}
+	l := &Library{informationGate: make(chan struct{}, 1), informationCache: map[informationKey]cachedInformation{}, sessions: map[string]*slot{}, all: map[*slot]bool{}, reloadGate: make(chan struct{}, 1), lifetime: lifetime, cancel: cancel, revision: 1}
 	l.allowUnavailable = allowUnavailable
 	if len(stores) > 0 {
 		l.credentials = stores[0]
@@ -187,12 +191,7 @@ func (l *Library) Search(ctx context.Context, q source.Query) (source.Page, erro
 	return s.Search(ctx, q)
 }
 func (l *Library) Metadata(ctx context.Context, r ref.Reference) (connector.MetadataObservation, error) {
-	s, ctx, release, e := l.acquire(ctx, r.InstanceID)
-	if e != nil {
-		return connector.MetadataObservation{}, e
-	}
-	defer release()
-	return s.Metadata(ctx, r)
+	return l.information(ctx, r, false)
 }
 func (l *Library) Artwork(ctx context.Context, r ref.Reference) (artwork.Listing, error) {
 	s, ctx, release, e := l.acquire(ctx, r.InstanceID)
@@ -284,4 +283,17 @@ func (l *Library) Close() error {
 		}
 	})
 	return l.closeErr
+}
+
+// Sources excludes information-only connectors while retaining unavailable
+// configured Source accounts for recovery and stable queue references.
+func (l *Library) Sources() []Instance {
+	all := l.Instances()
+	out := []Instance{}
+	for _, entry := range all {
+		if entry.Categories["source"].Version == 1 || entry.ConfiguredCategories["source"] == 1 {
+			out = append(out, entry)
+		}
+	}
+	return out
 }

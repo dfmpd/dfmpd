@@ -90,6 +90,9 @@ func main() {
 		if next.Instance != selected.Instance || next.ExpectedName != selected.ExpectedName || !reflect.DeepEqual(next.Command, selected.Command) {
 			return nil, "", errors.New("Playback changes require daemon restart")
 		}
+		if !reflect.DeepEqual(next.MetadataProviders, selected.MetadataProviders) {
+			return nil, "", errors.New("Metadata provider selection changes require restart")
+		}
 		if !reflect.DeepEqual(next.Players, selected.Players) {
 			return nil, "", errors.New("Player registration changes require daemon restart")
 		}
@@ -137,6 +140,10 @@ func runSelectedWithReload(ctx context.Context, selected config.Selection, loade
 		return err
 	}
 	defer func() { err = errors.Join(err, collection.Close()) }()
+	if e := collection.SetMetadataProviders(selected.MetadataProviders); e != nil {
+		_ = adapter.Close()
+		return e
+	}
 	collection.SetLoader(loader)
 	if selected.DefaultSource != "" {
 		if e := collection.Select(selected.DefaultSource); e != nil {
@@ -152,6 +159,8 @@ func runSelectedWithReload(ctx context.Context, selected config.Selection, loade
 		return e
 	}
 	defer func() { err = errors.Join(err, session.Close()) }()
+	stopInformation := collection.ObserveCurrent(ctx, session)
+	defer stopInformation()
 	players := playerprocess.Start(selected.Players, socket.Path())
 	defer func() { err = errors.Join(err, players.Close()) }()
 	fmt.Fprintln(os.Stderr, "dfmpd listening on", socket.Path())

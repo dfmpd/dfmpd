@@ -36,8 +36,10 @@ const (
 )
 
 const replaceSources Operation = "_replace_sources"
+const adoptInformation Operation = "_adopt_information"
 
 type Command struct {
+	information      *informationUpdate
 	target           *Entry // private detached-current restart, never supplied by public IPC
 	sources          map[string]source.Resolver
 	protected        []string
@@ -82,23 +84,26 @@ type request struct {
 // Requests are executed in acceptance order; simultaneous senders have no fixed
 // precedence. Close cancels work, then closes the adapter exactly once.
 type Core struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	requests       chan request
-	done           chan struct{}
-	closeErr       error // published by closing done
-	sourceMu       sync.RWMutex
-	sources        map[string]source.Resolver
-	sourceRevision uint64 // sourceMu protects external readers; actor is sole writer
-	stateMu        sync.Mutex
-	snapshot       Snapshot
-	subscribers    map[uint64]chan Snapshot
-	nextSubscriber uint64
-	generation     uint64
-	mutation       uint64
-	transport      transport
-	observed       bool
-	pausedLoad     bool
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	requests              chan request
+	done                  chan struct{}
+	closeErr              error // published by closing done
+	sourceMu              sync.RWMutex
+	sources               map[string]source.Resolver
+	sourceRevision        uint64 // sourceMu protects external readers; actor is sole writer
+	stateMu               sync.Mutex
+	snapshot              Snapshot
+	subscribers           map[uint64]chan Snapshot
+	nextSubscriber        uint64
+	generation            uint64
+	mutation              uint64
+	informationRevision   uint64
+	informationID         string
+	informationGeneration uint64
+	transport             transport
+	observed              bool
+	pausedLoad            bool
 }
 
 func New(parent context.Context, adapter playback.Adapter) *Core {
@@ -253,10 +258,22 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 				r.reply <- result{err: queueError("stale_state", "daemon instance changed")}
 				continue
 			}
-			if r.command.Operation != Pause && r.command.Operation != Resume && r.command.Operation != Volume && r.command.Operation != Start && r.command.Operation != Toggle && r.command.Operation != finishResolve && r.command.Operation != replaceSources && r.command.Operation != prepareQueue && r.command.Operation != commitQueue && r.command.Operation != Status && !queueMemoryOperation(r.command.Operation) {
+			if r.command.Operation != adoptInformation && r.command.Operation != Pause && r.command.Operation != Resume && r.command.Operation != Volume && r.command.Operation != Start && r.command.Operation != Toggle && r.command.Operation != finishResolve && r.command.Operation != replaceSources && r.command.Operation != prepareQueue && r.command.Operation != commitQueue && r.command.Operation != Status && !queueMemoryOperation(r.command.Operation) {
 				c.mutation++
 			}
 			switch r.command.Operation {
+			case adoptInformation:
+				update := r.command.information
+				if update == nil || c.generation != r.command.Generation || q.current == nil || q.current.Identity != r.command.Identity || q.outcome == "unknown" {
+					out.err = queueError("stale_state", "information target changed")
+					break
+				}
+				if c.informationID != update.id || c.informationGeneration != c.generation {
+					q.metadata = update.metadata
+					c.informationID = update.id
+					c.informationGeneration = c.generation
+					c.informationRevision++
+				}
 			case replaceSources:
 				protectedEntries := append([]Entry(nil), q.entries...)
 				if q.current != nil {
@@ -489,7 +506,7 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 				persistedRevision = q.revision
 			}
 			if c.observed && r.command.Operation != replaceSources {
-				if r.command.Operation != prepareQueue && r.command.Operation != finishResolve && !queueMemoryOperation(r.command.Operation) && r.command.Operation != Status {
+				if r.command.Operation != adoptInformation && r.command.Operation != prepareQueue && r.command.Operation != finishResolve && !queueMemoryOperation(r.command.Operation) && r.command.Operation != Status {
 					var e error
 					status, e = adapter.Status(r.ctx)
 					if e != nil {

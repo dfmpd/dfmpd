@@ -2,10 +2,12 @@ package delivery
 
 import (
 	"bytes"
+	"context"
 	"github.com/dfmpd/dfmpd-sdk/source"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -78,4 +80,58 @@ func TestRelayTLSAndRedirects(t *testing.T) {
 			t.Fatal("TLS or redirect protection bypassed")
 		}
 	}
+}
+
+func TestInspectionIsOneUseBoundedAndRevocable(t *testing.T) {
+	var requests atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Range") != "bytes=0-15" {
+			t.Error("range bound missing")
+		}
+		w.Write([]byte("0123456789abcdefghijklmnop"))
+	}))
+	defer upstream.Close()
+	relay, e := New()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer relay.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	location, e := relay.PublishInspection(ctx, source.Descriptor{Kind: "http", Location: upstream.URL}, 16)
+	if e != nil {
+		t.Fatal(e)
+	}
+	response, e := http.Get(location)
+	if e != nil {
+		t.Fatal(e)
+	}
+	data, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if len(data) != 16 || response.StatusCode != 200 {
+		t.Fatal("prefix not bounded")
+	}
+	response, e = http.Get(location)
+	if e != nil {
+		t.Fatal(e)
+	}
+	response.Body.Close()
+	if response.StatusCode != 404 || requests.Load() != 1 {
+		t.Fatal("resource replayed")
+	}
+	location, e = relay.PublishInspection(ctx, source.Descriptor{Kind: "http", Location: upstream.URL}, 16)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cancel()
+	response, e = http.Get(location)
+	if e != nil {
+		t.Fatal(e)
+	}
+	response.Body.Close()
+	if response.StatusCode != 410 || requests.Load() != 1 {
+		t.Fatal("expired resource read")
+	}
+	relay.Revoke(location)
 }

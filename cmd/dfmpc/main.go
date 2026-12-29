@@ -47,7 +47,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	flags.Usage = func() {
 		help, _ := i18n.Resolve(*language, os.Getenv)
 		fmt.Fprintln(stderr, help.Text("help.intro"))
-		fmt.Fprintln(stderr, "usage: dfmpc [--socket PATH] [--json] doctor|status|state|watch|play [FILE]|pause|resume|toggle|stop|seek SECONDS|volume PERCENT|next|previous|info\n       dfmpc [options] sources|instances|use INSTANCE|reload|search [INSTANCE] QUERY [--offset N --limit N]|browse [INSTANCE]\n       dfmpc [options] queue add FILE|add INSTANCE ITEM|list [--offset N --limit N]|remove ID|play ID\n       dfmpc [options] metadata|artwork|lyrics [INSTANCE ITEM]\n       dfmpc [options] artwork save DESTINATION")
+		fmt.Fprintln(stderr, "usage: dfmpc [--socket PATH] [--json] doctor|status|state|watch|play [FILE]|pause|resume|toggle|stop|seek SECONDS|volume PERCENT|next|previous|info\n       dfmpc [options] sources|instances|use INSTANCE|reload|search [INSTANCE] QUERY [--offset N --limit N]|browse [INSTANCE]\n       dfmpc [options] queue add FILE|add INSTANCE ITEM|list [--offset N --limit N]|remove ID|play ID\n       dfmpc [options] metadata|artwork|lyrics|chapters [INSTANCE ITEM]\n       dfmpc [options] artwork save DESTINATION")
+		fmt.Fprintln(stderr, "       dfmpc [options] chapter N; metadata|chapters [INSTANCE ITEM] --refresh")
 		fmt.Fprintln(stderr, "       dfmpc [options] credential status|delete INSTANCE REF; credential set INSTANCE REF --stdin")
 		fmt.Fprintln(stderr, "       dfmpc [options] players|repeat off|track|queue|shuffle on|off\n       dfmpc [options] albums|artists|playlists [INSTANCE] [--offset N --limit N]\n       dfmpc [options] browse INSTANCE --parent-kind artist|album|playlist --parent ID\n       dfmpc [options] play album|playlist INSTANCE ID\n       dfmpc [options] queue add-many INSTANCE ID...|move ID [BEFORE_ID]|clear|modes|album INSTANCE ID|playlist INSTANCE ID")
 	}
@@ -100,6 +101,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	}
 	if a := flags.Args(); len(a) > 0 && a[0] == "credential" {
 		return credentialCommand(ctx, *socket, a[1:], os.Stdin, stdout, *compact)
+	}
+	if a := flags.Args(); len(a) == 2 && a[0] == "chapter" {
+		if e := playChapter(ctx, *socket, a[1]); e != nil {
+			return e
+		}
+		return json.NewEncoder(stdout).Encode(map[string]bool{"accepted": true})
 	}
 	method, params, err := command(flags.Args())
 	if err != nil {
@@ -230,10 +237,19 @@ func command(args []string) (string, any, error) {
 			return "source.children", params, nil
 		}
 		return "source." + args[0], map[string]any{"instance_id": instance, "query": q, "offset": *offset, "limit": *limit}, nil
-	case "metadata", "artwork":
-		params, e := informationParams(args[1:])
+	case "metadata", "artwork", "chapters":
+		values := args[1:]
+		refresh := false
+		if len(values) > 0 && values[len(values)-1] == "--refresh" && args[0] != "artwork" {
+			refresh = true
+			values = values[:len(values)-1]
+		}
+		params, e := informationParams(values)
 		if e != nil {
 			return invalid()
+		}
+		if refresh {
+			params["refresh"] = true
 		}
 		return "media." + args[0], params, nil
 	case "info", "status", "pause", "resume", "stop", "next", "previous":

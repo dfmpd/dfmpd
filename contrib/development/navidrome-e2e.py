@@ -67,6 +67,7 @@ def main():
     parser.add_argument('--audio', action='store_true')
     parser.add_argument('--race', action='store_true')
     parser.add_argument('--managed-player', action='store_true')
+    parser.add_argument('--file-metadata', action='store_true')
     args = parser.parse_args()
     if not args.inside_bus:
         command = ['dbus-run-session', '--', sys.executable, str(Path(__file__).resolve()), '--inside-bus']
@@ -76,6 +77,8 @@ def main():
             command.append('--race')
         if args.managed_player:
             command.append('--managed-player')
+        if args.file_metadata:
+            command.append('--file-metadata')
         return subprocess.call(command)
     stage = 'initialization'
     processes = []
@@ -89,6 +92,9 @@ def main():
             if args.race:
                 env['GORACE'] = 'halt_on_error=1 atexit_sleep_ms=0'
             stage = 'build'
+            if args.file_metadata:
+                build = ['go', 'build'] + (['-race'] if args.race else []) + ['-o', str(binary / 'dfmpd-metadata-file'), './cmd/dfmpd-metadata-file']
+                subprocess.run(build, cwd=ROOT / 'FileMetadata', env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             for repo, commands in [('Core', ['dfmpd', 'dfmpc', 'dfmpd-configlang-toml']), ('MPV', ['dfmpd-playback-mpv']), ('Navidrome', ['dfmpd-navidrome']), ('MPRIS', ['dfmpd-mpris'])]:
                 for command in commands:
                     build = ['go', 'build'] + (['-race'] if args.race else []) + ['-o', str(binary / command), './cmd/' + command]
@@ -97,12 +103,19 @@ def main():
                         raise RuntimeError('build failed: ' + command)
             runtime = directory / 'runtime'
             runtime.mkdir(mode=0o700)
+            if args.audio:
+                desktop_runtime = Path(env.get('XDG_RUNTIME_DIR', '/nonexistent'))
+                if desktop_runtime.is_absolute():
+                    env.setdefault('PIPEWIRE_RUNTIME_DIR', str(desktop_runtime))
+                    pulse = desktop_runtime / 'pulse/native'
+                    if pulse.exists():
+                        env.setdefault('PULSE_SERVER', 'unix:' + str(pulse))
             env['XDG_RUNTIME_DIR'] = str(runtime)
             wrapper = directory / 'mpv-wrapper'
             mpv = shutil.which('mpv')
             if not mpv:
                 raise RuntimeError('mpv not installed')
-            write(wrapper, '#!/bin/sh\nexec ' + json.dumps(mpv) + ('' if args.audio else ' --ao=null') + ' "$@"\n')
+            write(wrapper, '#!/bin/sh\nexec ' + json.dumps(mpv) + (' --volume=5' if args.audio else ' --ao=null') + ' "$@"\n')
             wrapper.chmod(0o700)
             registration = '[implementations.mpv]\nkind="playback"\nexecutable=' + json.dumps(str(binary / 'dfmpd-playback-mpv')) + '\nexpected_name="dfmpd-playback-mpv"\n'
             registration += '[instances.output]\nimplementation="mpv"\nargs=["-mpv",' + json.dumps(str(wrapper)) + ']\n'
@@ -115,8 +128,15 @@ def main():
             if args.managed_player:
                 registration += '[implementations.mpris]\nkind="player"\nexecutable=' + json.dumps(str(binary / 'dfmpd-mpris')) + '\nexpected_name="dfmpd-mpris"\n[instances.desktop]\nimplementation="mpris"\n'
             player_config = 'players=["desktop"]\n' if args.managed_player else ''
+            extra = {'file-info'} if args.file_metadata else set()
+            if args.file_metadata:
+                registration += '[implementations.fileinfo]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-metadata-file')) + '\nexpected_name="dfmpd-metadata-file"\n[implementations.fileinfo.categories]\nmetadata=1\n[instances.file-info]\nimplementation="fileinfo"\n'
+
+            def daemon_config(ids):
+                return player_config + ('metadata_providers=["file-info"]\n' if args.file_metadata else '') + 'connectors=' + json.dumps(ids + sorted(extra)) + '\n[playback]\ninstance="output"\n'
+
             write(directory / 'plugins.toml', registration)
-            write(directory / 'dfmpd.toml', player_config + 'connectors=["home","second"]\n[playback]\ninstance="output"\n')
+            write(directory / 'dfmpd.toml', daemon_config(['home', 'second']))
             boot = directory / 'boot.toml'
             write(boot, 'version=1\n[configlang]\nexecutable=' + json.dumps(str(binary / 'dfmpd-configlang-toml')) + '\n[files]\nplugins="plugins.toml"\ndaemon="dfmpd.toml"\n')
             log = open(directory / 'daemon.log', 'wb')
@@ -146,7 +166,7 @@ def main():
             daemon_pid = daemon.pid
             registration += '[instances.personal]\nimplementation="library"\nconfig=' + json.dumps(str(private)) + '\n'
             (directory / 'plugins.toml').write_text(registration)
-            (directory / 'dfmpd.toml').write_text(player_config + 'connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
+            (directory / 'dfmpd.toml').write_text(daemon_config(['home', 'second', 'personal']))
             reloaded = cli('reload')
             if reloaded['added'] != ['personal']:
                 raise RuntimeError('live connector addition failed')
@@ -165,6 +185,24 @@ def main():
             second = cli('search', 'second', '', '--limit', '1')
             if not second['items'] or second['items'][0]['reference']['instance_id'] != 'second':
                 raise RuntimeError('second instance search failed')
+            if args.file_metadata:
+                stage = 'Free Stuff EP fixture discovery'
+                album = None
+                offset = 0
+                for _ in range(40):
+                    albums = cli('albums', 'home', '--offset', str(offset), '--limit', '50')
+                    matches = [item for item in albums['items'] if 'free stuff' in item['metadata'].get('title', '').casefold()]
+                    if matches:
+                        album = matches[0]
+                        break
+                    offset = albums.get('next_offset')
+                    if offset is None:
+                        break
+                if album is None:
+                    raise RuntimeError('Free Stuff EP fixture unavailable')
+                page = cli('browse', 'home', '--parent-kind', 'album', '--parent', album['reference']['id'], '--limit', '50')
+                if not page['items']:
+                    raise RuntimeError('Free Stuff EP has no tracks')
             choices = [v for v in page['items'] if (v['metadata'].get('duration_seconds') or 0) > 30]
             if not choices:
                 choices = page['items']
@@ -190,15 +228,16 @@ def main():
             cli('queue', 'add', 'home', track)
             cli('queue', 'add', 'second', track)
             stage = 'referenced account removal protection'
-            (directory / 'dfmpd.toml').write_text(player_config + 'connectors=["second","personal"]\n[playback]\ninstance="output"\n')
+            (directory / 'dfmpd.toml').write_text(daemon_config(['second', 'personal']))
             rejected = subprocess.run([str(binary / 'dfmpc'), '--json', 'reload'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
-            if rejected.returncode == 0 or {v['id'] for v in cli('instances')} != {'home', 'second', 'personal'}:
+            if rejected.returncode == 0 or {v['id'] for v in cli('instances')} != {'home', 'second', 'personal'} | extra:
                 raise RuntimeError('referenced account was removed')
-            (directory / 'dfmpd.toml').write_text(player_config + 'connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
+            (directory / 'dfmpd.toml').write_text(daemon_config(['home', 'second', 'personal']))
             print('PASS: queue references prevent account replacement/removal', flush=True)
             queue = cli('queue', 'list', '--limit', '2')
             if queue['total'] != 3 or queue['next_offset'] != 2:
                 raise RuntimeError('queue duplicates/paging failed')
+            stage = 'Queue subscription'
             watcher = subprocess.Popen([str(binary / 'dfmpc'), '--json', 'watch'], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
             processes.append(watcher)
             pending = bytearray()
@@ -219,6 +258,9 @@ def main():
                 return value
 
             initial = event()
+            stage = 'initial volume'
+            cli('volume', '5' if args.audio else '20')
+            stage = 'initial real playback'
             cli('queue', 'play', entry)
 
             def playing(timeout=25):
@@ -233,6 +275,21 @@ def main():
                 raise RuntimeError('playback did not start')
 
             state = playing()
+            if args.audio:
+                stage = 'real audio backend'
+                import socket as unix_socket
+                endpoint = next(runtime.glob('dfmpd-*/ipc'))
+                with unix_socket.socket(unix_socket.AF_UNIX) as peer:
+                    peer.settimeout(5)
+                    peer.connect(str(endpoint))
+                    peer.sendall(b'{"command":["get_property","current-ao"],"request_id":201}\n')
+                    for line in peer.makefile('rb'):
+                        reply = json.loads(line)
+                        if reply.get('request_id') == 201:
+                            if reply.get('error') != 'success' or reply.get('data') in ('', 'null', None):
+                                raise RuntimeError('real audio backend not active')
+                            break
+                print('PASS: actual audio backend active at 5 percent; listening not verified', flush=True)
             stage = 'source switch during playback'
             cli('use', 'home')
             cli('use', 'personal')
@@ -254,8 +311,42 @@ def main():
                     raise RuntimeError('artwork save failed')
             lyric_document = cli('lyrics')
             print('PASS: current Metadata/Artwork/Lyrics; layers=' + str(len(lyric_document['layers'])), flush=True)
+            if args.file_metadata:
+                stage = 'independent original-FLAC Chapters'
+                chapters = cli('chapters')
+                if chapters['state'] != 'value' or not chapters['chapters'] or chapters['provider_instance'] != 'file-info':
+                    raise RuntimeError('independent Chapters unavailable')
+                observation = cli('metadata')
+                if observation.get('field_providers', {}).get('chapters') != 'file-info':
+                    raise RuntimeError('chapter provenance lost')
+                deadline = time.monotonic() + 10
+                while cli('state').get('information_revision', 0) == 0:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError('information adoption not published')
+                    time.sleep(.05)
+                print('PASS: Free Stuff EP original FLAC Chapters from independent Metadata; count=' + str(len(chapters['chapters'])), flush=True)
+                before_chapter = cli('state')
+                cli('chapter', '2')
+                deadline = time.monotonic() + 10
+                while True:
+                    state = cli('state')
+                    if state['generation'] != before_chapter['generation']:
+                        raise RuntimeError('chapter seek changed playback generation')
+                    if (state.get('position_seconds') or 0) >= chapters['chapters'][1]['start_seconds'] - .5:
+                        break
+                    if time.monotonic() > deadline:
+                        raise RuntimeError('chapter seek not observed')
+                    time.sleep(.05)
+                refreshed = cli('metadata', '--refresh')
+                if refreshed['field_providers'].get('chapters') != 'file-info':
+                    raise RuntimeError('explicit information refresh lost provenance')
+                if cli('state')['generation'] != before_chapter['generation']:
+                    raise RuntimeError('information refresh reloaded playback')
+                print('PASS: generation-guarded chapter navigation and explicit metadata refresh', flush=True)
+
+
             stage = 'playback controls'
-            cli('volume', '20')
+            cli('volume', '5' if args.audio else '20')
             cli('pause')
             if cli('state')['state'] != 'paused':
                 raise RuntimeError('pause failed')
@@ -337,7 +428,7 @@ def main():
             for pid in victims:
                 os.kill(pid, signal.SIGKILL)
             deadline = time.monotonic() + 10
-            while any(v['healthy'] for v in cli('instances')):
+            while any(v['healthy'] for v in cli('instances') if v['id'] not in extra):
                 if time.monotonic() > deadline:
                     raise RuntimeError('Source crash not observed')
                 time.sleep(.05)
@@ -404,9 +495,9 @@ def main():
             playerctl('play')
             playing()
             playerctl('position', '7')
-            playerctl('volume', '0.15')
+            playerctl('volume', '0.05' if args.audio else '0.15')
             playerctl('metadata')
-            if abs((cli('state').get('volume_percent') or 0) - 15) > 1:
+            if abs((cli('state').get('volume_percent') or 0) - (5 if args.audio else 15)) > 1:
                 raise RuntimeError('MPRIS volume was not applied')
             if images['items']:
                 deadline = time.monotonic() + 10

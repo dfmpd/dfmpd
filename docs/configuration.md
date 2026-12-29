@@ -231,3 +231,14 @@ strict by default. Changes to this policy or queue state path require restart.
 `$XDG_STATE_HOME/dfmpd/queue.json` (HOME fallback). `state_file` optionally selects
 another private file relative to the daemon config. Restore is always stopped;
 see [queue.md](queue.md) for saved_revision, pending and failure semantics.
+
+## Metadata provider selection
+
+Top-level `metadata_providers=["file-info"]` lists up to eight active Metadata
+connector instances in supplementation order. The Source's own metadata is
+preferred. Only explicit resource inspection is cross-provider in this version;
+opaque item IDs are never forwarded to an unrelated account. See metadata.md.
+Changing the provider selection requires restart; normal account reload remains.
+`dfmpd -check [-boot PATH]` loads/validates configuration without starting Playback,
+contacting accounts or querying credentials. It invokes the configured ConfigLang,
+which is trusted executable code, and does not prove that external services are up.

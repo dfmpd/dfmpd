@@ -31,6 +31,7 @@ def main():
     parser.add_argument('--paper-output')
     parser.add_argument('--user-service', action='store_true', help='use an isolated transient systemd user service and test crash/restart')
     parser.add_argument('--persistent-queue', action='store_true')
+    parser.add_argument('--file-metadata', action='store_true')
     parser.add_argument('--with-navidrome', action='store_true', help='also test the authorized .env account in a mixed-source queue')
     parser.add_argument('--stress-cycles', type=int, default=0)
     args = parser.parse_args()
@@ -54,6 +55,8 @@ def main():
             for repo, commands in [('Core', ['dfmpd', 'dfmpc', 'dfmpd-configlang-toml']), ('MPV', ['dfmpd-playback-mpv']), ('YTDLP', ['dfmpd-source-ytdlp'])]:
                 for command in commands:
                     subprocess.run(['go', 'build'] + (['-race'] if args.race else []) + ['-o', str(binary / command), './cmd/' + command], cwd=ROOT / repo, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if args.file_metadata:
+                subprocess.run(['go', 'build'] + (['-race'] if args.race else []) + ['-o', str(binary / 'dfmpd-metadata-file'), './cmd/dfmpd-metadata-file'], cwd=ROOT / 'FileMetadata', env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if args.with_navidrome:
                 subprocess.run(['go', 'build'] + (['-race'] if args.race else []) + ['-o', str(binary / 'dfmpd-navidrome'), './cmd/dfmpd-navidrome'], cwd=ROOT / 'Navidrome', env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             stage = 'generate own silent video'
@@ -144,10 +147,14 @@ def main():
                 write('account.toml', ''.join(key + '=' + json.dumps(value) + '\n' for key, value in account.items()))
                 registration += '[implementations.library]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-navidrome')) + '\nexpected_name="dfmpd-navidrome"\n[implementations.library.categories]\nsource=1\nmetadata=1\nartwork=1\nlyrics=1\n[instances.home]\nimplementation="library"\nconfig="account.toml"\n'
                 connectors.append('home')
+            if args.file_metadata:
+                registration += '[implementations.fileinfo]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-metadata-file')) + '\nexpected_name="dfmpd-metadata-file"\n[implementations.fileinfo.categories]\nmetadata=1\n[instances.file-info]\nimplementation="fileinfo"\n'
+                connectors.append('file-info')
             write('plugins.toml', registration)
             write('video.toml', 'executable=' + json.dumps(shutil.which('yt-dlp')) + '\nallowed_hosts=["127.0.0.1"]\n')
             state_config = '\n[queue]\npersist=true\nstate_file=' + json.dumps(str(root / 'state/queue.json')) + '\n' if args.persistent_queue else ''
-            write('dfmpd.toml', 'connectors=' + json.dumps(connectors) + '\n[playback]\ninstance="output"\n' + state_config)
+            metadata_config = 'metadata_providers=["file-info"]\n' if args.file_metadata else ''
+            write('dfmpd.toml', metadata_config + 'connectors=' + json.dumps(connectors) + '\n[playback]\ninstance="output"\n' + state_config)
             boot = write('boot.toml', 'version=1\n[configlang]\nexecutable=' + json.dumps(str(binary / 'dfmpd-configlang-toml')) + '\n[files]\nplugins="plugins.toml"\ndaemon="dfmpd.toml"\n')
             stage = 'daemon startup'
             if args.user_service:
@@ -293,6 +300,9 @@ def main():
                 cli('queue', 'add', 'home', songs[0]['reference']['id'])
                 cli('next')
                 await_state(lambda s: s['state'] == 'paused' and s.get('current', {}).get('identity', {}).get('source_id') == 'home')
+                cli('resume')
+                await_state(lambda s: s['state'] == 'playing' and s.get('current', {}).get('identity', {}).get('source_id') == 'home' and (s.get('position_seconds') or 0) > 0)
+                cli('pause')
                 cli('previous')
                 await_state(lambda s: s['state'] == 'paused' and s.get('current', {}).get('identity', {}).get('source_id') == 'videos')
                 cli('resume')

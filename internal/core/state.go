@@ -22,26 +22,28 @@ type Controls struct {
 	CanVolume   bool `json:"can_volume"`
 }
 type Snapshot struct {
-	Persistence   *PersistenceStatus `json:"persistence,omitempty"`
-	QueueRevision uint64             `json:"queue_revision"`
-	Repeat        string             `json:"repeat"`
-	Shuffle       bool               `json:"shuffle"`
-	SessionActive bool               `json:"session_active"`
-	Transition    string             `json:"transition,omitempty"`
-	StopReason    string             `json:"stop_reason,omitempty"`
-	SeekRevision  uint64             `json:"seek_revision"`
-	BootID        string             `json:"boot_id"`
-	Revision      uint64             `json:"revision"`
-	Generation    uint64             `json:"generation"`
-	State         playback.State     `json:"state"`
-	Current       *Current           `json:"current,omitempty"`
-	Position      *float64           `json:"position_seconds,omitempty"`
-	Duration      *float64           `json:"duration_seconds,omitempty"`
-	Volume        *float64           `json:"volume_percent,omitempty"`
-	ObservedAt    time.Time          `json:"observed_at"`
-	Rate          float64            `json:"rate"`
-	Outcome       string             `json:"outcome"`
-	Controls      Controls           `json:"controls"`
+	InformationRevision uint64             `json:"information_revision"`
+	SourceRevision      uint64             `json:"source_revision"`
+	Persistence         *PersistenceStatus `json:"persistence,omitempty"`
+	QueueRevision       uint64             `json:"queue_revision"`
+	Repeat              string             `json:"repeat"`
+	Shuffle             bool               `json:"shuffle"`
+	SessionActive       bool               `json:"session_active"`
+	Transition          string             `json:"transition,omitempty"`
+	StopReason          string             `json:"stop_reason,omitempty"`
+	SeekRevision        uint64             `json:"seek_revision"`
+	BootID              string             `json:"boot_id"`
+	Revision            uint64             `json:"revision"`
+	Generation          uint64             `json:"generation"`
+	State               playback.State     `json:"state"`
+	Current             *Current           `json:"current,omitempty"`
+	Position            *float64           `json:"position_seconds,omitempty"`
+	Duration            *float64           `json:"duration_seconds,omitempty"`
+	Volume              *float64           `json:"volume_percent,omitempty"`
+	ObservedAt          time.Time          `json:"observed_at"`
+	Rate                float64            `json:"rate"`
+	Outcome             string             `json:"outcome"`
+	Controls            Controls           `json:"controls"`
 }
 
 func cloneSnapshot(s Snapshot) Snapshot {
@@ -60,6 +62,8 @@ func (c *Core) publish(s playback.Status, q *queueState) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	out := Snapshot{SessionActive: c.transport.active || c.transport.pending != 0 || c.transport.advancing, Transition: c.transport.transition, StopReason: c.transport.reason, SeekRevision: c.transport.seekRevision, BootID: c.snapshot.BootID, Revision: c.snapshot.Revision + 1, Generation: c.generation, State: s.State, Position: s.Position, Duration: s.Duration, Volume: s.Volume, ObservedAt: time.Now(), Rate: 1, Outcome: q.outcome}
+	out.InformationRevision = c.informationRevision
+	out.SourceRevision = c.sourceRevision
 	out.QueueRevision, out.Repeat, out.Shuffle = q.revision, q.repeatMode(), q.shuffle
 	if q.persistence != nil {
 		state := q.persistence.status()
@@ -111,7 +115,8 @@ func (c *Core) Subscribe() (<-chan Snapshot, func()) {
 		return ch, func() {}
 	default:
 	}
-	if len(c.subscribers) >= 16 {
+	// Reserve room for the daemon information observer plus 16 public IPC clients.
+	if len(c.subscribers) >= 17 {
 		close(ch)
 		return ch, func() {}
 	}

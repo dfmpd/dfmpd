@@ -6,13 +6,16 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/dfmpd/dfmpd-sdk/artwork"
 	"github.com/dfmpd/dfmpd-sdk/lyrics"
 	"github.com/dfmpd/dfmpd-sdk/media"
+	"github.com/dfmpd/dfmpd-sdk/metadata"
 	"github.com/dfmpd/dfmpd-sdk/protocol"
 	"github.com/dfmpd/dfmpd-sdk/source"
+	"github.com/dfmpd/dfmpd/internal/connector"
 	"github.com/dfmpd/dfmpd/internal/core"
 	"github.com/dfmpd/dfmpd/internal/library"
 	coremedia "github.com/dfmpd/dfmpd/internal/media"
@@ -202,6 +205,9 @@ func dispatchLibrary(ctx context.Context, c *core.Core, l *library.Library, meth
 		if l == nil {
 			return []library.Instance{}, true, nil
 		}
+		if method == "source.list" {
+			return l.Sources(), true, nil
+		}
 		return l.Instances(), true, nil
 	case "source.search", "source.browse":
 		if l == nil {
@@ -222,22 +228,61 @@ func dispatchLibrary(ctx context.Context, c *core.Core, l *library.Library, meth
 		}
 		v, e := l.Search(ctx, validated)
 		return v, true, e
-	case "media.metadata", "media.artwork":
+	case "media.metadata", "media.artwork", "media.chapters":
 		if l == nil {
 			return nil, true, &protocol.Error{Code: protocol.Unavailable, Message: "library unavailable"}
 		}
 		var p struct {
 			Subject *media.Reference `json:"subject"`
+			Refresh bool             `json:"refresh"`
 		}
-		if !parameters(params, &p, "subject") {
+		fields := []string{"subject"}
+		if method != "media.artwork" {
+			fields = append(fields, "refresh")
+		}
+		if !parameters(params, &p, fields...) {
 			return invalid()
 		}
 		ref, e := subject(p.Subject)
 		if e != nil {
 			return nil, true, e
 		}
-		if method == "media.metadata" {
-			v, e := l.Metadata(ctx, ref)
+		if method == "media.metadata" || method == "media.chapters" {
+			snapshot := c.Snapshot()
+			var v connector.MetadataObservation
+			var e error
+			if p.Refresh {
+				v, e = l.RefreshMetadata(ctx, ref)
+			} else {
+				v, e = l.Metadata(ctx, ref)
+			}
+			if e == nil && snapshot.Current != nil && snapshot.Current.Identity.SourceID == ref.InstanceID && snapshot.Current.Identity.ItemID == ref.ID {
+				d := v.Document
+				_ = c.AdoptInformation(ctx, snapshot.Current.Identity, snapshot.Generation, snapshot.SourceRevision, v.InformationID, coremedia.Metadata{Title: d.Title, Artists: d.Artists, Album: d.Album, DurationSeconds: d.DurationSeconds})
+			}
+			if method == "media.chapters" && e == nil {
+				state := "unsupported"
+				if slices.Contains(v.Document.Evaluated, "chapters") {
+					state = "empty"
+				}
+				if state == "unsupported" {
+					for _, provider := range v.Providers {
+						if provider.InstanceID != ref.InstanceID && provider.Status != "value" && provider.Status != "unsupported" && provider.Status != "not_found" {
+							state = "unavailable"
+						}
+					}
+				}
+				if len(v.Document.Chapters) > 0 {
+					state = "value"
+				}
+				return struct {
+					State         string             `json:"state"`
+					Subject       media.Reference    `json:"subject"`
+					InformationID string             `json:"information_id"`
+					Chapters      []metadata.Chapter `json:"chapters"`
+					Provider      string             `json:"provider_instance,omitempty"`
+				}{state, ref, v.InformationID, append([]metadata.Chapter{}, v.Document.Chapters...), v.Fields["chapters"]}, true, nil
+			}
 			return v, true, e
 		}
 		v, e := l.Artwork(ctx, ref)

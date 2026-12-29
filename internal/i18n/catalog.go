@@ -58,7 +58,11 @@ func (e *QueuedError) Error() string {
 func (e *QueuedError) Unwrap() error { return e.Cause }
 
 var messages = map[string][2]string{
-	"source": {"Source", "ソース"}, "entry": {"Queue entry", "キュー項目"}, "position": {"Position", "位置"}, "volume": {"Volume", "音量"}, "transition": {"Transition", "処理"}, "reason": {"Reason", "停止理由"},
+	"error.chapter_number":  {"chapter number must be >= 1", "チャプター番号は1以上で指定してください"},
+	"error.chapter_range":   {"chapter number out of range", "チャプター番号が範囲外です"},
+	"error.no_current_item": {"no current track", "現在の曲がありません"},
+	"error.no_chapters":     {"chapters are empty or unavailable", "利用できるチャプターがありません"},
+	"source":                {"Source", "ソース"}, "entry": {"Queue entry", "キュー項目"}, "position": {"Position", "位置"}, "volume": {"Volume", "音量"}, "transition": {"Transition", "処理"}, "reason": {"Reason", "停止理由"},
 	"no_track": {"(no selected track)", "（選択曲なし）"}, "direct": {"(direct playback)", "（直接再生）"},
 	"state.idle": {"idle", "停止中"}, "state.loading": {"loading", "読み込み中"}, "state.playing": {"playing", "再生中"}, "state.paused": {"paused", "一時停止中"}, "state.failed": {"failed", "障害"},
 	"transition.resolving": {"resolving", "音源を解決中"}, "transition.advancing": {"advancing", "次曲へ移動中"}, "transition.loading": {"loading", "読み込み中"}, "transition.stopping": {"stopping", "停止処理中"},

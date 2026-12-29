@@ -100,3 +100,7 @@ Daily-use additions: `albums|artists|playlists`, `play album|playlist INSTANCE I
 `--lang ja|en` changes human presentation; `--json` remains locale independent.
 See docs/development-setup.md, docs/queue.md, docs/credentials.md and
 [Quickshell contract](../../docs/quickshell-client.md).
+
+`chapters [INSTANCE ITEM] [--refresh]`, `chapter N` (one-based), and
+`metadata [INSTANCE ITEM] --refresh` use the bounded adopted-information API.
+Chapter selection uses boot/generation guards and does not reload media.

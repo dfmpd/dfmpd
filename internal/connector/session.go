@@ -111,7 +111,7 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 	}
 	if e == nil {
 		for category, version := range o.Required {
-			if c, ok := s.caps.Categories[category]; !ok || c.Version != version {
+			if !s.supportsCategory(category, version) {
 				e = errors.New("required connector capability missing or incompatible")
 				break
 			}
@@ -342,4 +342,28 @@ func (s *Session) Close() error {
 		}
 	})
 	return s.closeErr
+}
+
+// Legacy configured category requirements are explicitly bridged to the new
+// Metadata facets. Old plugins still advertise and use the old methods.
+func (s *Session) supportsCategory(category string, version int) bool {
+	if cap, ok := s.caps.Categories[category]; ok && cap.Version == version {
+		return true
+	}
+	if version != 1 || s.caps.Categories["metadata"].Version != 1 {
+		return false
+	}
+	switch category {
+	case "artwork":
+		return s.caps.Supports("metadata.artwork_list") && s.caps.Supports("metadata.artwork_read")
+	case "lyrics":
+		return s.caps.Supports("metadata.lyrics_get")
+	}
+	return false
+}
+func (s *Session) informationMethod(legacy, unified string) string {
+	if s.caps.Categories["metadata"].Version == 1 && s.caps.Supports(unified) {
+		return unified
+	}
+	return legacy
 }

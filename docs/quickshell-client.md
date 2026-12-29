@@ -193,3 +193,24 @@ Snapshotにはqueue_revision/repeat/shuffleと任意のpersistenceがある。
 秘密値の読出し、設定全文の返却、GUI用設定保存APIは存在しない。
 値は入力欄から必要な要求だけへ渡し、ログ/履歴/永続UI状態へ保存しない。
 表示言語はUIで選択し、kindコードを翻訳する。CLIの--langはIPC契約を変えない。
+
+## Metadataとチャプター（追加契約）
+
+初期Snapshotと後続通知に`information_revision`と`source_revision`がある。
+情報の採用で再生generationは変えない。information_revision変更時に、同じcurrent.subjectの
+情報を再取得できる。細部は[metadata.md](metadata.md)。既存media.artwork/media.lyricsのwireは維持する。
+
+`media.metadata {subject?,refresh?}`は採用結果と`information_id`、`field_providers`、
+プロバイダー別statusを返す。URLや認証情報は返らない。通常は5分・最大16件のキャッシュ。
+`refresh:true`は明示的な読取再取得で、再生を読み直さない。
+`media.chapters {subject?,refresh?}`はstateのvalue/empty/unsupported/unavailableを区別し、
+subject/information_id/chapters/provider_instanceを返す。chaptersは
+`[{title?,start_seconds,end_seconds?}]`。時間軸を別プロバイダーの断片と合成しない。
+チャプター選択では表示していたSnapshotのboot_id/generationを付けて
+player.set_positionを送り、古い曲なら拒否する。CLIのchapter Nだけが1始まりで、APIの秒位置はそのまま。
+
+情報取得失敗で現在曲/Queue/Playbackを消さない。current.metadataの基本情報と
+media.metadataは同じ採用経路に収束するが、非同期取得中はinformation_revisionがまだ進まない。
+新しい曲やSource registryへの移行中に古い応答を適用しない。
+全文読みレイヤーと翻訳はmainと独立の行数・言語・時間を持てる。
+UTF-8 byte_start/byte_endは両端を含み、JSのUTF-16文字インデックスと直接混用しない。

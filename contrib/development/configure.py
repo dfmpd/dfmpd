@@ -47,6 +47,7 @@ def main():
     parser.add_argument('--build', action='store_true')
     parser.add_argument('--managed-mpris', action='store_true', help='launch the MPRIS Player from dfmpd; do not also enable its separate service')
     parser.add_argument('--with-ytdlp', action='store_true')
+    parser.add_argument('--file-metadata', action=argparse.BooleanOptionalAction, default=True, help='include the original-file Metadata inspector')
     parser.add_argument('--keyring', action='store_true', help='store account secrets with secret-tool; settings contain references only')
     parser.add_argument('--video', action='store_true', help='show video with the mpv backend')
     parser.add_argument('--mpvpaper-output', help='use mpvpaper as the selected Playback on this Wayland output')
@@ -76,6 +77,8 @@ def main():
             for repo, commands in [('Core', ['dfmpd', 'dfmpc', 'dfmpd-configlang-toml']), ('MPV', ['dfmpd-playback-mpv']), ('Navidrome', ['dfmpd-navidrome']), ('MPRIS', ['dfmpd-mpris'])]:
                 for command in commands:
                     subprocess.run(['go', 'build', '-o', str(binary / command), './cmd/' + command], cwd=ROOT / repo, env=env, check=True)
+            if args.file_metadata:
+                subprocess.run(['go', 'build', '-o', str(binary / 'dfmpd-metadata-file'), './cmd/dfmpd-metadata-file'], cwd=ROOT / 'FileMetadata', env=env, check=True)
             if args.with_ytdlp:
                 subprocess.run(['go', 'build', '-o', str(binary / 'dfmpd-source-ytdlp'), './cmd/dfmpd-source-ytdlp'], cwd=ROOT / 'YTDLP', env=env, check=True)
 
@@ -87,7 +90,7 @@ def main():
         registration = '[implementations.mpv]\nkind="playback"\nexecutable=' + json.dumps(str(binary / 'dfmpd-playback-mpv')) + '\nexpected_name="dfmpd-playback-mpv"\n[instances.output]\nimplementation="mpv"\n'
         playback_args = ['-backend', 'mpvpaper', '-output', args.mpvpaper_output] if args.mpvpaper_output else (['-video'] if args.video else [])
         registration += 'args=' + json.dumps(playback_args) + '\n'
-        registration += '[implementations.library]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-navidrome')) + '\nexpected_name="dfmpd-navidrome"\n[implementations.library.categories]\nsource=1\nmetadata=1\nartwork=1\nlyrics=1\n'
+        registration += '[implementations.library]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-navidrome')) + '\nexpected_name="dfmpd-navidrome"\n[implementations.library.categories]\nsource=1\nmetadata=1\n'
         for instance, account in accounts.items():
             references = {}
             if args.keyring:
@@ -111,6 +114,10 @@ def main():
         if args.managed_mpris:
             registration += '[implementations.mpris]\nkind="player"\nexecutable=' + json.dumps(str(binary / 'dfmpd-mpris')) + '\nexpected_name="dfmpd-mpris"\n[instances.desktop]\nimplementation="mpris"\nargs=[]\n'
         connectors = list(accounts)
+        if args.file_metadata:
+            registration += '[implementations.fileinfo]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-metadata-file')) + '\nexpected_name="dfmpd-metadata-file"\n[implementations.fileinfo.categories]\nmetadata=1\n[instances.file-info]\nimplementation="fileinfo"\n'
+            connectors.append('file-info')
+
         if args.with_ytdlp:
             registration += '[implementations.video]\nkind="connector"\nexecutable=' + json.dumps(str(binary / 'dfmpd-source-ytdlp')) + '\nexpected_name="dfmpd-source-ytdlp"\n[implementations.video.categories]\nsource=1\nmetadata=1\n[instances.videos]\nimplementation="video"\nconfig="videos.toml"\n'
             write('videos.toml', 'executable="yt-dlp"\n')
@@ -118,7 +125,8 @@ def main():
         write('plugins.toml', registration)
         players = 'players=["desktop"]\n' if args.managed_mpris else ''
         queue = '' if args.no_queue_persistence else '\n[queue]\npersist=true\n'
-        write('dfmpd.toml', 'allow_unavailable_connectors=true\n' + players + 'connectors=' + json.dumps(connectors) + '\n[playback]\ninstance="output"\n' + queue)
+        metadata_config = 'metadata_providers=["file-info"]\n' if args.file_metadata else ''
+        write('dfmpd.toml', 'allow_unavailable_connectors=true\n' + metadata_config + players + 'connectors=' + json.dumps(connectors) + '\n[playback]\ninstance="output"\n' + queue)
         write('boot.toml', 'version=1\n[configlang]\nexecutable=' + json.dumps(str(binary / 'dfmpd-configlang-toml')) + '\n[files]\nplugins="plugins.toml"\ndaemon="dfmpd.toml"\n')
         print('Private configuration created:', config)
         print('Start:', binary / 'dfmpd', '-boot', config / 'boot.toml')

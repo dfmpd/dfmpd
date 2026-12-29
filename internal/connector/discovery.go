@@ -93,11 +93,26 @@ func (s *Session) Lyrics(ctx context.Context, q lyrics.Query) (lyrics.Chunk, err
 		return lyrics.Chunk{}, e
 	}
 	var c lyrics.Chunk
-	if e := s.Call(ctx, "lyrics.get", q, &c); e != nil {
+	if e := s.Call(ctx, s.informationMethod("lyrics.get", "metadata.lyrics_get"), q, &c); e != nil {
 		return c, e
 	}
 	if c.Subject != q.Subject || c.Offset != q.Offset || len(c.Data) > q.Limit || q.DocumentID != "" && c.DocumentID != q.DocumentID {
 		return lyrics.Chunk{}, errors.New("lyrics response mismatch")
 	}
 	return c, nil
+}
+
+func (s *Session) Inspection(ctx context.Context, ref media.Reference) (source.Descriptor, error) {
+	if e := s.checkReference(ref, "source", source.Version); e != nil {
+		return source.Descriptor{}, e
+	}
+	var d source.Descriptor
+	if e := s.Call(ctx, "source.inspect", source.Resolve{Subject: ref}, &d); e != nil {
+		return d, e
+	}
+	if d.Subject != ref || d.Kind != "http" {
+		s.fail(errors.New("inspection subject mismatch"))
+		return source.Descriptor{}, s.breakErr
+	}
+	return d, nil
 }

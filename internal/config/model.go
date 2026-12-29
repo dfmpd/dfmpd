@@ -49,7 +49,8 @@ type Registry struct {
 	Instances       map[string]Instance       `json:"instances"`
 }
 type Daemon struct {
-	AllowUnavailableConnectors bool `json:"allow_unavailable_connectors,omitempty" toml:"allow_unavailable_connectors"`
+	MetadataProviders          []string `json:"metadata_providers,omitempty" toml:"metadata_providers"`
+	AllowUnavailableConnectors bool     `json:"allow_unavailable_connectors,omitempty" toml:"allow_unavailable_connectors"`
 	Queue                      struct {
 		Persist   bool   `json:"persist"`
 		StateFile string `json:"state_file,omitempty" toml:"state_file"`
@@ -79,6 +80,7 @@ type Overrides struct {
 	Args       *[]string
 }
 type Selection struct {
+	MetadataProviders          []string
 	AllowUnavailableConnectors bool
 	QueueState                 string
 	Players                    []Player
@@ -302,6 +304,20 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 			return Selection{}, errors.New("default source is not an active Source instance")
 		}
 	}
+	seenProviders := map[string]bool{}
+	for _, id := range r.Daemon.MetadataProviders {
+		found := false
+		for _, o := range selected.Connectors {
+			if o.InstanceID == id && o.Required["metadata"] == 1 {
+				found = true
+			}
+		}
+		if !found || seenProviders[id] || len(r.Daemon.MetadataProviders) > 8 {
+			return Selection{}, errors.New("invalid metadata provider selection")
+		}
+		seenProviders[id] = true
+	}
+	selected.MetadataProviders = append([]string(nil), r.Daemon.MetadataProviders...)
 	return selected, nil
 }
 

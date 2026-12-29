@@ -576,15 +576,15 @@ Artwork and Lyrics remain existing wire contracts until explicit migration.
 - [x] Generalize Queue editing/batches/revisions, paused/stopped navigation, repeat/shuffle and persistence.
 - [x] Add Navidrome hierarchy and read-only Playlist expansion to generic Queue operations.
 - [x] Add Core Credentials mediation, Linux Secret Service, reference-only settings and account setup.
-- [ ] Migrate Metadata capabilities and implement cross-provider adoption/chapters without Playback dependence.
+- [x] Unify Metadata facets with explicit legacy compatibility; implement exact-source supplemental adoption/Chapters independently of Playback.
 - [x] Add yt-dlp Source and explicitly selected mpv/mpvpaper video Playback.
 - [x] Deliver tested Quickshell client specification and ja/en CLI localization.
 - [x] Provide current Quickshell handoff contract with framing, state/seek safety, chunked information, missing APIs and UI acceptance cases; future APIs/localization remain open.
 - [ ] Validate optional Music Presence/MA routes and document real-system limitations.
 - [ ] Complete audible/video/service/long-running daily-use acceptance and fix discovered defects.
 
-Quickshell UI itself is outside this task. No commit/push/publication is authorized
-for this work. Ordinary unit success does not establish desktop acceptance.
+Quickshell UI itself is outside this task. The earlier implementation was checkpoint-committed with explicit approval;
+follow-up additions are recorded as focused local commits; push/publication is not authorized. Ordinary unit success does not establish desktop acceptance.
 
 *Let it rip!*
 
@@ -615,9 +615,25 @@ for this work. Ordinary unit success does not establish desktop acceptance.
 - [x] Actual transient systemd user service SIGKILL/restart and safe stale socket recovery.
 - [x] Persistent queue restores stopped; mixed Navidrome/video transport stress 30 cycles, stable daemon FD count.
 - [x] Actual installed yt-dlp on own localhost fixture, mpv null rendering and real Wayland mpvpaper renderer (null audio).
-- [ ] Real YouTube test using an authorized test URL; audible desktop/login acceptance.
-- [ ] Cross-provider Metadata/Chapters migration remains planned, separate from current Metadata/Artwork/Lyrics API.
+- [x] Real YouTube extraction/decode on a music-free test video; actual audio backend 5% E2E.
+- [ ] Human listening/login and personal deployment acceptance.
+- [x] Metadata/Chapters migration: bounded original-resource inspection, source preference, field provenance, cache/refresh and guarded adoption.
 - [ ] Native credential backends for Windows/macOS and GUI configuration management.
 
 - [x] Real Source SIGKILL / explicit reload retains Queue IDs; real external FLAC and Playback SIGKILL/SIGSTOP recovery tests passed.
 - Validation record: [docs/daily-use-validation.md](../docs/daily-use-validation.md).
+
+### MA-excluded completion pass
+
+- [x] Independent FileMetadata module; no daemon internal imports or Playback dependency.
+- [x] Free Stuff EP 12 Chapters, one-based CLI navigation, exact-source timeline and guarded refresh.
+- [x] Parallel pronunciation/translation/agents and UTF-8 karaoke validation.
+- [x] Source-only listings exclude Metadata-only connectors; legacy configured facets remain supported.
+- [x] Native Secret Service temporary-item roundtrip (no existing personal values read).
+- [x] Real YouTube extraction / null video decoding / Queue / transport / cleanup.
+- [x] Actual audio backend E2E at 5%; human listening is not inferred.
+- [x] Config-only check, overwrite-refusing user service installer, unit static validation.
+- [x] Music Presence MPRIS input contract, desktop identity and manual setup guide (no auto sharing).
+- [x] Metadata-enabled mixed stress 100 cycles and systemd restore, stable FD 26 -> 26.
+- [ ] Normal login/relogin, personal accounts, subjective audio/video and actual Discord display acceptance.
+- MA is explicitly outside this pass. Advanced Identification/other file formats remain future scope.

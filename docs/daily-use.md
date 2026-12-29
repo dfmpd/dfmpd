@@ -7,7 +7,7 @@
 Linuxデスクトップで、ログイン後にサービスを手動起動せず、Navidromeと
 yt-dlp経由の動画を同じQueueで扱い、CLIと外部Quickshellから操作できること。
 QuickshellのUI実装は別タスク。本作業はその実装に必要な版付き仕様書までを含む。
-MAとMusic Presenceは追加連携。必須経路の完成を待たせない。
+MAは今回の実装対象から除外する。Music PresenceはMPRIS入力を整備し、共有操作は利用者が選ぶ。
 「常用可能」は下記の検証を完了した状態を指し、未検証の実機操作を完了扱いにしない。
 
 ## 維持する境界
@@ -38,7 +38,8 @@ MAとMusic Presenceは追加連携。必須経路の完成を待たせない。
 | D7 | 常用受け入れ・修正 | 必須ケース、実音/映像、障害注入、継続運転を実施し残る制約を明記 |
 
 段階は小さな変更で検証する。巨大なSDK再設計を先にすべて実装せず、実プロバイダーを
-伴う契約から導入する。commit/push/外部リポジトリ作成は今回の作業に含めない。
+伴う契約から導入する。2026-12-30に先行実装のcheckpointコミットを承認され、各6リポジトリへ記録した。
+追加実装も機能単位のローカルコミットへ記録済み。push/外部リポジトリ作成は行わない。
 
 ## systemdとPlayer管理
 
@@ -187,14 +188,21 @@ null音声・private D-Busでの成功と実デスクトップでの受け入れ
 - D2: Queue batch/move/clear/CAS、paused/stopped navigation、repeat/shuffle/history、
   identity-only persistence、Navidrome hierarchy/Playlist expansionを実装。実アルバム投入を検証。
 - D3: Core CredentialsとLinux Secret Service、参照設定、stdin CLI、明示reloadを実装。
-  専用D-Busの作成/更新/削除/ロック/競合テストと秘密値非公開を検証。通常ログインの実キーリングは未変更。
+  専用D-Busの作成/更新/削除/ロック/競合テストと秘密値非公開を検証。通常ログインの個人資格情報は未読・未変更。
 - D5: 独立YTDLP Sourceと動画/mpvpaperを実装。実yt-dlpで自作localhost動画を解析し、
   mpv null再生と実Wayland mpvpaper描画（音声null）を検証。実YouTubeサイトは未検証。
 - D6: Quickshell仕様、ja/en CLI、MPRIS Loop/Shuffleと明示Player再起動を実装・検証。
   Music Presence/MAの実連携は未検証。
 - D7: 専用systemd user unitのSIGKILL再起動、stale socket回復、停止状態のQueue復元、
   混在Queueの30回操作（FD 22→22）を検証。可聴音/通常ログイン/長時間運転は未完了。
-- D4のMetadata能力移行/別プロバイダーChapters、実機の最終受け入れは未完了。
-  この文書は全機能の実装済み宣言ではない。
+- D4: MetadataへのArtwork/Lyrics能力統合、明示互換、独立FileMetadata Inspector、
+  元ファイル検査リソース、補完/出典/キャッシュ/世代付き非同期採用を実装。
+  Free Stuff EPで12チャプターと移動/refreshを検証。Lyricsの読み/翻訳/Agent/cueを検証。
+- D5追加受け入れ: 実YouTubeの抽出からmpv映像デコード/操作/Queue/回収まで成功（音楽なし動画、null出力）。
+- D3追加受け入れ: 実Secret Serviceで個人情報と無関係な専用項目の作成/read/delete成功。既存資格情報は未読。
+- D1/D7: 専用設定の全ビルド、dfmpd -check、実unit静的検証、実音声バックエンド5%出力E2E成功。
+  Metadata込み混在100回操作でFD 26→26。Music Presence向けMPRIS入力契約/desktop identityも整備。
+- MAは除外。再ログイン/聴感/通常アカウント導入/実Discord表示は外部・手動受け入れとして残す。
+  指紋照合/CUESHEET/追加形式等の将来機能を、今回の常用範囲の実装済みと扱わない。
 
 実行済みのコマンドと検証限界は[daily-use-validation.md](daily-use-validation.md)に記録する。

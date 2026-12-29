@@ -104,3 +104,41 @@ python3 Core/contrib/development/video-e2e.py --race --paper-output DP-1
 systemd試験は専用の一時unitであり、既存のユーザーunitや設定を書き換えない。
 Music Presenceは手動でMPRISのDFMPDを選んで確認する。Discord共有は自動有効化しない。
 MA/HAは接続先と資格情報が未指定のため、実連携は未検証。
+
+## 残項目の実装（MAを除く）
+
+新規セットアップはFileMetadataもビルド・登録し、`metadata_providers=["file-info"]`
+を設定する。無効化は`--no-file-metadata`。既存構成は[Metadata契約](metadata.md)の
+登録例を追加し、一度再起動する。Navidromeの新規宣言はsource/metadataだけでよい。
+既存のartwork/lyrics宣言もCoreの明示互換チェックで維持する。
+
+```sh
+dfmpd -check                       # 読込検証のみ。再生・キーリング・サービス接続なし
+dfmpc chapters
+dfmpc chapter 2                    # 1始まり。曲変更は世代ガードで拒否
+dfmpc metadata --refresh
+python3 Core/contrib/development/install-user-service.py --enable
+```
+
+最後のコマンドは利用者が実行したときだけ通常のuser unitを導入・enable/startする。
+既存unitが異なる場合は上書きしない。独自パスなら--boot/--bin-dirを指定する。
+通常環境への自動導入やテスト用アカウントの本番設定への移行は、この開発作業では行わない。
+mpvpaper利用時、compositor起動後に必要なら`systemctl --user import-environment WAYLAND_DISPLAY DISPLAY`
+で描画環境だけを取り込む。認証情報を含む全環境の一括importはしない。
+
+Music Presenceは兄弟リポジトリ`MPRIS/contrib/music-presence/README.md`の手順に従うMPRIS経由。
+DFMPDはDiscord共有・アートワークupload・vendorへの登録を自動で有効化しない。
+別のDiscordプラグインやmpv側MPRISを重ねて起動する必要はない。
+
+追加の検証例（音楽を含まないテスト動画を明示する）:
+
+```sh
+python3 Core/contrib/development/navidrome-e2e.py --race --managed-player --file-metadata
+python3 Core/contrib/development/youtube-e2e.py --race --url 'TEST_VIDEO_URL'
+DFMPD_TEST_OS_KEYRING=1 GOWORK=off go -C Core test ./internal/keyring -run TestNativeSecretServiceRoundTrip -v
+```
+
+実YouTubeの抽出・配信・デコード、Free Stuff EPの12チャプターと移動/refresh、
+実Secret Serviceの専用項目roundtrip、5%音量の実音声バックエンドE2Eは成功した。
+音声試験の`--audio`は明示指定時だけ。専用IPC runtimeから実音声サービスのruntimeを分離して接続する。
+正常なデバイス出力と、聴感・再ログイン・実Discord表示の確認は区別する。

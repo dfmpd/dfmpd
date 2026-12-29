@@ -1,11 +1,11 @@
 # Daily-use validation record
 
-Date: 2026-12-30. Local, uncommitted development changes; no push/publication.
+Date: 2026-12-30. Earlier changes checkpoint-committed; follow-up changes committed by feature; no push/publication.
 This records executed checks, not completion of every goal in daily-use.md.
 
 ## Automated gates
 
-Core, SDK, MPV, Navidrome, MPRIS and the new YTDLP module all passed:
+The earlier six-module gate passed. The new FileMetadata module and Metadata extensions are validated in the follow-up below:
 
 ```sh
 GOWORK=off go test ./...
@@ -23,7 +23,7 @@ The Secret Service tests use a private D-Bus: create/read/update/delete,
 locked/missing/conflicting items, and public IPC with no secret-read operation.
 A helper connector verifies private initialization and explicit recovery after
 unlock, including retention of a working old session on failed credential reload.
-The real personal keyring was not modified or read by these tests.
+Private-bus tests do not access personal keyring data. A separate native opt-in follow-up below created/read/deleted only its own random test item.
 
 The default sandbox rejects socket setsockopt and cannot run these socket tests;
 the gates above were run with that restriction lifted. Early restricted attempts
@@ -68,19 +68,98 @@ navigation. Early failing runs are not treated as acceptance successes.
 
 ## Remaining acceptance and planned work
 
-- Audible output, normal desktop login/relogin, personal keyring unlocking and
-  human visual acceptance remain manual. No normal HOME config/service was installed.
+- Human listening, normal desktop login/relogin, personal keyring unlocking and
+  human visual acceptance remain manual; actual audio-backend output passed. No normal HOME config/service was installed.
 - The live fixture is one authorized test account represented by multiple instances;
-  distinct servers/accounts and real YouTube site behavior remain unverified.
-- Cross-provider Metadata adoption, independent FLAC Chapters and the five-category
-  wire migration are still planned. Current Metadata/Artwork/Lyrics APIs remain.
+  distinct servers/accounts remain unverified. Real YouTube extraction/decoding passed in the follow-up.
+- Supplemental exact-source Metadata adoption, independent FLAC Chapters and
+  first-party five-category declarations are implemented in the follow-up. Legacy
+  host configuration/public media APIs remain through explicit compatibility.
 - Quickshell UI is a separate task; its implementation contract is documented.
-- MA/HA need the real integration endpoint/decision. Music Presence has an MPRIS
+- MA/HA are explicitly excluded from this implementation pass. Music Presence has an MPRIS
   route, but Discord display/sharing was not enabled or verified.
 - SDK sibling replaces remain until explicitly authorized publication. Windows/macOS
   native credential stores and platform process supervision are future work.
-- Thirty cycles are a regression/stability check, not an hours/days soak test.
+- The initial 30 and follow-up 100 cycles are regression/stability checks, not hours/days soak tests.
 
 See development-setup.md, credentials.md, queue.md and quickshell-client.md for
 setup and current contracts. The Foundation root PENDING.md holds only external
 information/acceptance decisions; unimplemented work stays in TODO/daily-use.md.
+
+## Checkpoint and MA-excluded implementation pass
+
+| Repository | Earlier checkpoint commit |
+|---|---|
+| Core | 1009082 |
+| SDK | 8c50ab3 |
+| MPV | 6aa6d1d |
+| Navidrome | ff600ec |
+| MPRIS | b8d6075 |
+| YTDLP | d7e478f |
+
+Each was authored by Codex, committed by the existing dot-1245 identity and signed.
+No push. FileMetadata was initialized as a separate local repository afterwards;
+its contents and the follow-up modifications are now committed by feature.
+
+Additional executed checks:
+
+- `navidrome-e2e.py --race --managed-player --file-metadata`: 12 Chapters from
+  original Free Stuff EP FLAC via independent inspector; field provenance,
+  generation-guarded chapter seek and refresh without playback reload passed.
+- The same E2E with `--audio` passed actual audio output-backend activation at 5%.
+  Initial failure was a test runtime isolation issue: audio service runtime must
+  remain the real desktop's while IPC runtime is private. This was fixed and rerun.
+  Human listening is not inferred from backend success.
+- `youtube-e2e.py --race --url ...` passed actual YouTube extraction, private relay,
+  real decoded mpv video, controls, duplicate Queue/Next and cleanup using the
+  music-free public video Me at the zoo. Output was null; no protected music was
+  fetched for this test. Extraction-only opt-in test passed separately.
+- `DFMPD_TEST_OS_KEYRING=1 ... TestNativeSecretServiceRoundTrip` passed using a random
+  test-only scope and fixed nonpersonal fixture value; item was deleted. No existing
+  credential or test-account password was read from/written to the native store.
+- Seven-project setup build, generated private configuration `dfmpd -check` and
+  actual systemd-analyze user-unit verification passed with no normal service
+  installation. Setup/installer offline tests passed without keyring/manager changes.
+- Metadata-enabled mixed Queue stress 100 cycles passed (daemon FD 26 -> 26),
+  including actual transient systemd SIGKILL/restart, safe socket recovery and
+  persistent Queue restored stopped.
+- Music Presence input is the existing MPRIS interface; private-bus consumer tests
+  verify identity/desktop entry, typed metadata, no delivery URL and Stop unpublish.
+  Its actual UI/vendor recognition and Discord status have not been exercised.
+
+MA is excluded by the user's decision. Remaining manual acceptance is normal user
+login/relogin, personal account setup, subjective audio/video and actual Discord
+sharing; these are not silently marked complete. No hours/days soak claim is made.
+
+Final follow-up gate: Core/SDK/MPV/Navidrome/MPRIS/YTDLP/FileMetadata passed
+GOWORK=off test/race/vet/build. FileMetadata also passed tests/build in a temporary
+SDK+FileMetadata copy with no Core directory and no daemon internal imports.
+The final Navidrome and mpvpaper E2E passed with Metadata enabled. Source discovery
+now filters information-only instances while connector.list retains all.
+
+## Reproducible local implementation revisions
+
+The sibling SDK replace remains intentional pending publication. Use the following
+implementation revisions together; the Core revision is the code/test base before
+this documentation-only commit. The MPV repository required no further changes.
+
+| Repository | Implementation revision |
+|---|---|
+| Core | `028675fc3c37c66b5da2cecb48c15057dc344b12` |
+| SDK | `9372533fa227b7c8efa9b539b368d9df97947bdf` |
+| MPV | `6aa6d1d3ce10ae5967b44afc9bfa9c7dfcaa7260` |
+| Navidrome | `77c4b96fd8f9adf81e90753337e38d439ad248a0` |
+| MPRIS | `fc465403221eeef1bb3be5c39de8ec6a379bf9b9` |
+| YTDLP | `202f026e1ae5b8330a502eb1ce58a3bce32fc4d2` |
+| FileMetadata | `fb59944e27a6d71243d878019d47540d5df10160` |
+
+Core's service preflight/installer, native-keyring test, Metadata/Chapters adoption
+and YouTube E2E are separate commits. SDK lyric validation is separate from the
+Metadata/resource contract. Shared Core source files were staged by hunk; the
+service commit was exported from the index and passed tests/build without the
+unstaged Metadata implementation. All implementation commits preserve signing,
+Codex authorship and the existing committer identity. No history rewrite or push.
+
+Commit-time validation reran GOWORK=off test/race/vet/build for all seven modules,
+Python setup/installer tests, diff checks and a secret scan. Live audio/network
+acceptance tests above were not repeated just to commit unchanged source.

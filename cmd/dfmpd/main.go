@@ -25,6 +25,7 @@ import (
 func main() {
 	var args pluginArgs
 	flag.Var(&args, "playback-plugin-arg", "argument passed verbatim to Playback plugin (repeatable)")
+	checkOnly := flag.Bool("check", false, "validate configuration without starting playback or contacting services")
 	bootPath := flag.String("boot", "", "bootstrap TOML path (default: XDG config directory)")
 	instance := flag.String("playback-instance", "", "override selected Playback instance")
 	clearArgs := flag.Bool("playback-plugin-args-clear", false, "replace selected instance arguments with an empty array")
@@ -76,6 +77,10 @@ func main() {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+	if *checkOnly {
+		fmt.Fprintln(os.Stdout, "configuration valid")
+		return
 	}
 	loader := func(ctx context.Context) ([]connector.Options, string, error) {
 		next, e := config.Load(ctx, path, overrides)

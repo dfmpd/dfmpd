@@ -284,6 +284,9 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		}
 		refs := map[string]string{}
 		for field, ref := range in.Credentials {
+			if _, exists := object[field]; exists {
+				return Selection{}, errors.New("credential field has both a value and reference")
+			}
 			refs[field] = ref
 		}
 		selected.Connectors = append(selected.Connectors, connector.Options{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...), ExpectedName: impl.ExpectedName, InstanceID: id, Settings: settings, Required: impl.Categories, SecretRefs: refs})

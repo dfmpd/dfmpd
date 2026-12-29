@@ -20,7 +20,10 @@ Linux向けのNavidromeクライアントを実装中。独立Source/Metadata/Ar
 - [Player・情報取得API](docs/player-api.md)
 - [コネクタとプロセス境界](docs/connector.md)
 - [CLI](cmd/dfmpc/README.md)
+- [Queue・アルバム/Playlist再生](docs/queue.md)
+- [Quickshell実装への引き渡し](docs/quickshell-client.md)
 - [進捗と制約](AGENTS/TODO.md)
+- [Linux常用化の仕様・受け入れ計画](docs/daily-use.md)
 
 新SDK公開前の開発版では、隣接するSDKチェックアウトへのreplaceを使用する。
 音源・認証情報・設定値はGitに含めない。詳細は各仕様を参照。
@@ -33,3 +36,5 @@ instance. See [runtime configuration](docs/configuration.md#runtime-connectoracc
 Daily Linux operation: [systemd user services, doctor and CLI setup](docs/development-setup.md).
 The Player API exposes session lifetime independently of queue selection;
 Stop cannot be undone by Resume. See [Player API](docs/player-api.md).
+
+常用化の[検証記録](docs/daily-use-validation.md)と[Quickshell向け契約](docs/quickshell-client.md)も参照してください。

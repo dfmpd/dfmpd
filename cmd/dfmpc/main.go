@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"syscall"
 
 	"github.com/dfmpd/dfmpd/internal/core"
+	"github.com/dfmpd/dfmpd/internal/i18n"
 	"github.com/dfmpd/dfmpd/internal/ipc"
 	"github.com/dfmpd/dfmpd/internal/media"
 	"github.com/dfmpd/dfmpd/internal/source/local"
@@ -30,18 +32,33 @@ func main() {
 		os.Exit(1)
 	}
 }
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("dfmpc", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	socket := flags.String("socket", "", "daemon Unix socket (default: XDG_RUNTIME_DIR/dfmpd/control.sock)")
 	compact := flags.Bool("json", false, "compact JSON output")
+	language := flags.String("lang", "", "display language: ja or en (default: locale)")
+	catalog, _ := i18n.Resolve("", os.Getenv)
+	defer func() {
+		if !*compact {
+			err = catalog.Error(err)
+		}
+	}()
 	flags.Usage = func() {
+		help, _ := i18n.Resolve(*language, os.Getenv)
+		fmt.Fprintln(stderr, help.Text("help.intro"))
 		fmt.Fprintln(stderr, "usage: dfmpc [--socket PATH] [--json] doctor|status|state|watch|play [FILE]|pause|resume|toggle|stop|seek SECONDS|volume PERCENT|next|previous|info\n       dfmpc [options] sources|instances|use INSTANCE|reload|search [INSTANCE] QUERY [--offset N --limit N]|browse [INSTANCE]\n       dfmpc [options] queue add FILE|add INSTANCE ITEM|list [--offset N --limit N]|remove ID|play ID\n       dfmpc [options] metadata|artwork|lyrics [INSTANCE ITEM]\n       dfmpc [options] artwork save DESTINATION")
+		fmt.Fprintln(stderr, "       dfmpc [options] credential status|delete INSTANCE REF; credential set INSTANCE REF --stdin")
+		fmt.Fprintln(stderr, "       dfmpc [options] players|repeat off|track|queue|shuffle on|off\n       dfmpc [options] albums|artists|playlists [INSTANCE] [--offset N --limit N]\n       dfmpc [options] browse INSTANCE --parent-kind artist|album|playlist --parent ID\n       dfmpc [options] play album|playlist INSTANCE ID\n       dfmpc [options] queue add-many INSTANCE ID...|move ID [BEFORE_ID]|clear|modes|album INSTANCE ID|playlist INSTANCE ID")
 	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
+		return err
+	}
+	catalog, err = i18n.Resolve(*language, os.Getenv)
+	if err != nil {
 		return err
 	}
 	if *socket == "" {
@@ -52,14 +69,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		*socket = filepath.Join(runtime, "dfmpd", "control.sock")
 	}
 	if len(flags.Args()) == 1 && flags.Args()[0] == "doctor" {
-		return doctor(ctx, *socket, stdout, *compact)
+		return doctorLocale(ctx, *socket, stdout, *compact, catalog)
 	}
 	if !*compact && len(flags.Args()) == 1 && (flags.Args()[0] == "state" || flags.Args()[0] == "status") {
 		var s core.Snapshot
 		if e := ipc.Call(ctx, *socket, "player.state", nil, &s); e != nil {
 			return fmt.Errorf("cannot contact daemon (run dfmpc doctor): %w", e)
 		}
-		return printState(stdout, s)
+		return printStateLocale(stdout, s, catalog)
 	}
 	if len(flags.Args()) == 1 && flags.Args()[0] == "watch" {
 		return ipc.Watch(ctx, *socket, func(raw json.RawMessage) error { _, e := fmt.Fprintln(stdout, string(raw)); return e })
@@ -69,6 +86,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if len(flags.Args()) == 3 && flags.Args()[0] == "artwork" && flags.Args()[1] == "save" {
 		return saveArtwork(ctx, *socket, flags.Args()[2])
+	}
+	if a := flags.Args(); len(a) == 4 && a[0] == "play" && (a[1] == "album" || a[1] == "playlist") {
+		return playCollection(ctx, *socket, a[1], a[2], a[3], stdout, *compact)
+	}
+	if a := flags.Args(); len(a) == 3 && a[0] == "play-url" {
+		return playURI(ctx, *socket, a[1], a[2], stdout, *compact)
+	}
+	if a := flags.Args(); len(a) == 2 && a[0] == "play" {
+		if uri, e := url.Parse(a[1]); e == nil && (uri.Scheme == "https" || uri.Scheme == "http") {
+			return playURI(ctx, *socket, "", a[1], stdout, *compact)
+		}
+	}
+	if a := flags.Args(); len(a) > 0 && a[0] == "credential" {
+		return credentialCommand(ctx, *socket, a[1:], os.Stdin, stdout, *compact)
 	}
 	method, params, err := command(flags.Args())
 	if err != nil {
@@ -85,16 +116,36 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return encoder.Encode(result)
 }
 func command(args []string) (string, any, error) {
-	invalid := func() (string, any, error) { return "", nil, errors.New("invalid command; use dfmpc --help") }
+	invalid := func() (string, any, error) { return "", nil, i18n.MessageError("error.command") }
 	if len(args) == 0 {
 		return invalid()
 	}
 	switch args[0] {
-	case "state", "sources", "instances", "toggle":
+	case "player":
+		if len(args) != 3 || args[1] != "restart" {
+			return invalid()
+		}
+		return "player.restart", map[string]string{"instance_id": args[2]}, nil
+	case "import-url":
+		if len(args) != 3 {
+			return invalid()
+		}
+		return "queue.import_uri", map[string]string{"instance_id": args[1], "uri": args[2]}, nil
+	case "repeat":
+		if len(args) != 2 || (args[1] != "off" && args[1] != "track" && args[1] != "queue") {
+			return invalid()
+		}
+		return "queue.configure", map[string]string{"repeat": args[1]}, nil
+	case "shuffle":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			return invalid()
+		}
+		return "queue.configure", map[string]bool{"shuffle": args[1] == "on"}, nil
+	case "state", "sources", "instances", "players", "toggle":
 		if len(args) != 1 {
 			return invalid()
 		}
-		method := map[string]string{"state": "player.state", "sources": "source.list", "instances": "connector.list", "toggle": "player.toggle"}[args[0]]
+		method := map[string]string{"state": "player.state", "sources": "source.list", "instances": "connector.list", "players": "player.instances", "toggle": "player.toggle"}[args[0]]
 		return method, nil, nil
 	case "volume":
 		if len(args) != 2 {
@@ -115,7 +166,7 @@ func command(args []string) (string, any, error) {
 			return invalid()
 		}
 		return "source.select", map[string]string{"instance_id": args[1]}, nil
-	case "search", "browse":
+	case "search", "browse", "albums", "artists", "playlists":
 		min := 1
 		instance := ""
 		q := ""
@@ -150,8 +201,33 @@ func command(args []string) (string, any, error) {
 		f.SetOutput(io.Discard)
 		offset := f.Int("offset", 0, "")
 		limit := f.Int("limit", 20, "")
+		preset := ""
+		if args[0] == "albums" || args[0] == "artists" || args[0] == "playlists" {
+			preset = args[0]
+		}
+		collection := f.String("collection", preset, "")
+		parentKind := f.String("parent-kind", "", "")
+		parentID := f.String("parent", "", "")
 		if e := f.Parse(args[min:]); e != nil || f.NArg() != 0 || *offset < 0 || *limit < 1 || *limit > 50 {
 			return invalid()
+		}
+		if *collection != "" || *parentID != "" || *parentKind != "" {
+			if args[0] == "search" {
+				return invalid()
+			}
+			params := map[string]any{"instance_id": instance, "offset": *offset, "limit": *limit}
+			if *parentID != "" || *parentKind != "" {
+				if instance == "" || *parentID == "" || (*parentKind != "artist" && *parentKind != "album" && *parentKind != "playlist") {
+					return invalid()
+				}
+				params["parent"] = map[string]string{"instance_id": instance, "kind": *parentKind, "id": *parentID}
+			} else {
+				if *collection != "artists" && *collection != "albums" && *collection != "playlists" {
+					return invalid()
+				}
+				params["collection"] = *collection
+			}
+			return "source.children", params, nil
 		}
 		return "source." + args[0], map[string]any{"instance_id": instance, "query": q, "offset": *offset, "limit": *limit}, nil
 	case "metadata", "artwork":
@@ -202,6 +278,38 @@ func command(args []string) (string, any, error) {
 			return invalid()
 		}
 		switch args[1] {
+		case "album", "playlist":
+			if len(args) != 4 {
+				return invalid()
+			}
+			return "queue.add_collection", map[string]any{"subject": map[string]string{"instance_id": args[2], "kind": args[1], "id": args[3]}}, nil
+		case "add-many":
+			if len(args) < 4 || len(args) > core.MaxBatchEntries+3 {
+				return invalid()
+			}
+			identities := make([]media.Identity, 0, len(args)-3)
+			for _, id := range args[3:] {
+				identities = append(identities, media.Identity{SourceID: args[2], ItemID: id})
+			}
+			return "queue.add_many", map[string]any{"identities": identities}, nil
+		case "clear", "modes":
+			if len(args) != 2 {
+				return invalid()
+			}
+			method := "queue.clear"
+			if args[1] == "modes" {
+				method = "queue.configure"
+			}
+			return method, nil, nil
+		case "move":
+			if len(args) < 3 || len(args) > 4 {
+				return invalid()
+			}
+			before := ""
+			if len(args) == 4 {
+				before = args[3]
+			}
+			return "queue.move", map[string]string{"entry_id": args[2], "before_id": before}, nil
 		case "add":
 			if len(args) == 4 {
 				return "queue.add", struct {

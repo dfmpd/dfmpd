@@ -38,29 +38,38 @@ const (
 const replaceSources Operation = "_replace_sources"
 
 type Command struct {
-	sources     map[string]source.Resolver
-	protected   []string
-	install     func() error
-	Operation   Operation
-	Input       playback.Input
-	Seconds     float64
-	Percent     float64
-	BootID      string
-	Generation  uint64
-	IntentToken uint64
-	Descriptor  *media.Descriptor
-	Navigation  Operation
-	Identity    media.Identity
-	EntryID     string
-	Offset      int
-	Limit       int
+	target           *Entry // private detached-current restart, never supplied by public IPC
+	sources          map[string]source.Resolver
+	protected        []string
+	install          func() error
+	Operation        Operation
+	Input            playback.Input
+	Seconds          float64
+	Percent          float64
+	BootID           string
+	Generation       uint64
+	IntentToken      uint64
+	Descriptor       *media.Descriptor
+	Navigation       Operation
+	Identity         media.Identity
+	EntryID          string
+	Offset           int
+	Limit            int
+	Identities       []media.Identity
+	BeforeID         string
+	ExpectedRevision *uint64
+	SourceRevision   *uint64
+	Repeat           *string
+	Shuffle          *bool
 }
 type result struct {
-	entry  Entry
-	token  uint64
-	queue  QueueResult
-	status playback.Status
-	err    error
+	selectionOnly bool
+	detached      bool
+	entry         Entry
+	token         uint64
+	queue         QueueResult
+	status        playback.Status
+	err           error
 }
 type request struct {
 	ctx     context.Context
@@ -80,6 +89,7 @@ type Core struct {
 	closeErr       error // published by closing done
 	sourceMu       sync.RWMutex
 	sources        map[string]source.Resolver
+	sourceRevision uint64 // sourceMu protects external readers; actor is sole writer
 	stateMu        sync.Mutex
 	snapshot       Snapshot
 	subscribers    map[uint64]chan Snapshot
@@ -88,6 +98,7 @@ type Core struct {
 	mutation       uint64
 	transport      transport
 	observed       bool
+	pausedLoad     bool
 }
 
 func New(parent context.Context, adapter playback.Adapter) *Core {
@@ -100,7 +111,20 @@ func NewWithSources(parent context.Context, adapter playback.Adapter, sources ma
 func NewObserved(parent context.Context, adapter playback.Adapter, sources map[string]source.Resolver) *Core {
 	return newCore(parent, adapter, sources, true)
 }
-func newCore(parent context.Context, adapter playback.Adapter, sources map[string]source.Resolver, observed bool) *Core {
+
+// NewPersistent restores identities/modes only. Playback always starts stopped;
+// failed/corrupt state is preserved and reported instead of silently discarded.
+func NewPersistent(parent context.Context, adapter playback.Adapter, sources map[string]source.Resolver, path string) (*Core, error) {
+	if path == "" {
+		return NewObserved(parent, adapter, sources), nil
+	}
+	q, e := openPersistence(path)
+	if e != nil {
+		return nil, e
+	}
+	return newCore(parent, adapter, sources, true, q), nil
+}
+func newCore(parent context.Context, adapter playback.Adapter, sources map[string]source.Resolver, observed bool, restored ...*queueState) *Core {
 	resolvers := make(map[string]source.Resolver, len(sources))
 	for id, resolver := range sources {
 		resolvers[id] = resolver
@@ -108,14 +132,29 @@ func newCore(parent context.Context, adapter playback.Adapter, sources map[strin
 	ctx, cancel := context.WithCancel(parent)
 	var boot [16]byte
 	_, _ = rand.Read(boot[:])
-	c := &Core{ctx: ctx, cancel: cancel, requests: make(chan request), done: make(chan struct{}), sources: resolvers, observed: observed, subscribers: map[uint64]chan Snapshot{}, snapshot: Snapshot{BootID: hex.EncodeToString(boot[:]), State: playback.Idle, ObservedAt: time.Now()}}
-	go c.run(adapter, &queueState{sources: resolvers, outcome: "none"})
+	c := &Core{ctx: ctx, cancel: cancel, requests: make(chan request), done: make(chan struct{}), sources: resolvers, observed: observed, pausedLoad: canLoadPaused(adapter), subscribers: map[uint64]chan Snapshot{}, snapshot: Snapshot{BootID: hex.EncodeToString(boot[:]), State: playback.Idle, Repeat: "off", ObservedAt: time.Now()}}
+	q := &queueState{sources: resolvers, outcome: "none"}
+	if len(restored) > 0 {
+		q = restored[0]
+		q.sources = resolvers
+	}
+	if q.current != nil {
+		c.transport.reason = "stopped"
+	}
+	if observed && (q.current != nil || q.persistence != nil) {
+		c.publish(playback.Status{State: playback.Idle, Idle: true}, q)
+	}
+	go c.run(adapter, q)
 	return c
 }
 func (c *Core) Execute(ctx context.Context, command Command) (playback.Status, error) {
 	out := c.submit(ctx, command)
 	if out.err == nil && out.entry.EntryID != "" {
-		_, e := c.Queue(ctx, Command{Operation: QueuePlay, EntryID: out.entry.EntryID, IntentToken: out.token})
+		cmd := Command{Operation: QueuePlay, EntryID: out.entry.EntryID, IntentToken: out.token}
+		if out.detached {
+			cmd.target = &out.entry
+		}
+		_, e := c.Queue(ctx, cmd)
 		return playback.Status{}, e
 	}
 	return out.status, out.err
@@ -162,7 +201,17 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 	}
 	var status playback.Status
 	var autoGeneration uint64
-	defer func() { c.closeErr = adapter.Close(); q.releaseAll(); c.closeSubscribers(); close(c.done) }()
+	persistedRevision := q.revision
+	defer func() {
+		c.closeErr = adapter.Close()
+		q.releaseAll()
+		if q.persistence != nil {
+			q.persistence.enqueue(q.stored(), true)
+			c.closeErr = errors.Join(c.closeErr, q.persistence.close())
+		}
+		c.closeSubscribers()
+		close(c.done)
+	}()
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -177,9 +226,7 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 			}
 			if status.State == playback.Idle && status.Idle && status.EndReason == "eof" && q.outcome == "accepted" && autoGeneration != c.generation {
 				autoGeneration = c.generation
-				index := q.index(q.selected)
-				if index >= 0 && index+1 < len(q.entries) {
-					id := q.entries[index+1].EntryID
+				if id := q.autoNext(); id != "" {
 					generation := c.generation
 					token := c.mutation
 					c.transport.advancing = true
@@ -198,16 +245,24 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 				continue
 			}
 			var out result
+			if r.command.SourceRevision != nil && *r.command.SourceRevision != c.sourceRevision {
+				r.reply <- result{err: queueError("stale_state", "source registry changed during collection expansion")}
+				continue
+			}
 			if r.command.BootID != "" && r.command.BootID != c.snapshot.BootID {
 				r.reply <- result{err: queueError("stale_state", "daemon instance changed")}
 				continue
 			}
-			if r.command.Operation != Pause && r.command.Operation != Resume && r.command.Operation != Start && r.command.Operation != Toggle && r.command.Operation != finishResolve && r.command.Operation != replaceSources && r.command.Operation != prepareQueue && r.command.Operation != commitQueue && r.command.Operation != Status && r.command.Operation != QueueList && r.command.Operation != QueueAdd && r.command.Operation != QueueRemove {
+			if r.command.Operation != Pause && r.command.Operation != Resume && r.command.Operation != Volume && r.command.Operation != Start && r.command.Operation != Toggle && r.command.Operation != finishResolve && r.command.Operation != replaceSources && r.command.Operation != prepareQueue && r.command.Operation != commitQueue && r.command.Operation != Status && !queueMemoryOperation(r.command.Operation) {
 				c.mutation++
 			}
 			switch r.command.Operation {
 			case replaceSources:
-				for _, entry := range q.entries {
+				protectedEntries := append([]Entry(nil), q.entries...)
+				if q.current != nil {
+					protectedEntries = append(protectedEntries, *q.current)
+				}
+				for _, entry := range protectedEntries {
 					for _, id := range r.command.protected {
 						if entry.Identity.SourceID == id {
 							out.err = queueError("instance_in_use", "connector is referenced by the queue")
@@ -223,6 +278,7 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 					if out.err == nil {
 						c.sourceMu.Lock()
 						c.sources = r.command.sources
+						c.sourceRevision++
 						c.mutation++
 						q.sources = r.command.sources
 						c.sourceMu.Unlock()
@@ -341,6 +397,10 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 				} else if index := q.index(q.selected); index >= 0 {
 					out.entry = q.entries[index]
 					out.token = c.mutation
+				} else if q.current != nil {
+					out.entry = *q.current
+					out.token = c.mutation
+					out.detached = true
 				}
 			case finishResolve:
 				if c.transport.pending == r.command.IntentToken {
@@ -357,17 +417,32 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 					out.err = queueError("stale_state", "current track changed")
 					break
 				}
-				entry, e := q.prepare(r.ctx, adapter, r.command)
+				entry, mode, e := q.prepare(r.ctx, adapter, r.command)
 				out.err = e
 				if e == nil {
 					c.mutation++
+					if mode == playback.Idle {
+						q.recordNavigation(q.selected, entry.EntryID, r.command.Navigation)
+						q.selected = entry.EntryID
+						current := entry
+						q.current = &current
+						q.metadata = media.Metadata{}
+						q.outcome = "none"
+						q.revision++
+						c.generation++
+						c.transport = transport{reason: "stopped", seekRevision: c.transport.seekRevision}
+						out.selectionOnly = true
+						out.queue = q.snapshot(0, 0)
+						break
+					}
 					out.entry = entry
 					out.token = c.mutation
 					c.transport.pending = c.mutation
-					c.transport.pauseIntent = false
+					c.transport.pauseIntent = mode == playback.Paused
 				}
 			case commitQueue:
-				if r.command.Generation != c.mutation || q.index(r.command.EntryID) < 0 {
+				validDetached := r.command.target != nil && q.current != nil && *r.command.target == *q.current
+				if r.command.Generation != c.mutation || q.index(r.command.EntryID) < 0 && !validDetached {
 					if r.command.Descriptor != nil && r.command.Descriptor.Release != nil {
 						r.command.Descriptor.Release()
 					}
@@ -377,11 +452,18 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 				c.generation++
 				c.transport.pending = 0
 				c.transport.advancing = false
-				out.err = q.playResolved(r.ctx, adapter, q.index(r.command.EntryID), *r.command.Descriptor)
+				entry := Entry{}
+				if index := q.index(r.command.EntryID); index >= 0 {
+					entry = q.entries[index]
+				} else {
+					entry = *r.command.target
+				}
+				pausedLoad := c.transport.pauseIntent && canLoadPaused(adapter)
+				out.err = q.playEntry(r.ctx, adapter, entry, *r.command.Descriptor, r.command.Navigation, pausedLoad)
 				c.transport.played(out.err)
 				if out.err == nil {
 					c.transport.direct = nil
-					if c.transport.pauseIntent {
+					if c.transport.pauseIntent && !pausedLoad {
 						out.err = adapter.Pause(r.ctx)
 						if out.err != nil {
 							q.uncertain(q.selected)
@@ -392,7 +474,7 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 				out.queue = q.snapshot(0, 0)
 			case Status:
 				out.status, out.err = adapter.Status(r.ctx)
-			case QueueAdd, QueueList, QueueRemove, QueuePlay, QueueNext, QueuePrevious:
+			case QueueAdd, QueueList, QueueRemove, QueuePlay, QueueNext, QueuePrevious, QueueAddMany, QueueMove, QueueClear, QueueConfigure:
 				out.queue, out.err = q.execute(r.ctx, adapter, r.command)
 			default:
 				out.err = &playback.Error{Code: playback.InvalidInput, Message: "unknown playback operation"}
@@ -402,8 +484,12 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 				c.transport.active = false
 				c.transport.reason = "unknown"
 			}
+			if q.persistence != nil && q.revision != persistedRevision {
+				q.persistence.enqueue(q.stored(), false)
+				persistedRevision = q.revision
+			}
 			if c.observed && r.command.Operation != replaceSources {
-				if r.command.Operation != prepareQueue && r.command.Operation != finishResolve && r.command.Operation != QueueList && r.command.Operation != QueueAdd && r.command.Operation != QueueRemove && r.command.Operation != Status {
+				if r.command.Operation != prepareQueue && r.command.Operation != finishResolve && !queueMemoryOperation(r.command.Operation) && r.command.Operation != Status {
 					var e error
 					status, e = adapter.Status(r.ctx)
 					if e != nil {
@@ -420,6 +506,14 @@ func (c *Core) run(adapter playback.Adapter, q *queueState) {
 	}
 }
 func (c *Core) Close() error { c.cancel(); <-c.done; return c.closeErr }
+
+// SourceRevision lets a read/expand workflow bind its later queue mutation to
+// the registry it started with, without holding library locks across the actor.
+func (c *Core) SourceRevision() uint64 {
+	c.sourceMu.RLock()
+	defer c.sourceMu.RUnlock()
+	return c.sourceRevision
+}
 
 // UpdateSources serializes a bounded registry swap with queue mutations.
 func (c *Core) UpdateSources(ctx context.Context, sources map[string]source.Resolver, protected []string, install func() error) error {

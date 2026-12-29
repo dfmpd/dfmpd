@@ -47,5 +47,16 @@ func Load(ctx context.Context, bootPath string, o Overrides) (Selection, error) 
 	if err = JSON(output.Bytes(), &r); err != nil {
 		return Selection{}, err
 	}
-	return r.Select(filepath.Dir(b.Files.Plugins), o)
+	selected, e := r.Select(filepath.Dir(b.Files.Plugins), o)
+	if e != nil {
+		return selected, e
+	}
+	if r.Daemon.Queue.Persist {
+		if r.Daemon.Queue.StateFile == "" {
+			selected.QueueState, e = DefaultState()
+		} else {
+			selected.QueueState = relative(filepath.Dir(b.Files.Daemon), r.Daemon.Queue.StateFile)
+		}
+	}
+	return selected, e
 }

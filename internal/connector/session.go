@@ -22,6 +22,7 @@ import (
 )
 
 type Options struct {
+	SecretRefs   map[string]string
 	Executable   string
 	Args         []string
 	ExpectedName string

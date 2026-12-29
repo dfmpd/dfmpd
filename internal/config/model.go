@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/dfmpd/dfmpd/internal/connector"
+	"github.com/dfmpd/dfmpd/internal/credentials"
 	"io"
 	"os"
 	"path/filepath"
@@ -37,16 +38,23 @@ type Implementation struct {
 	ExpectedName string         `json:"expected_name" toml:"expected_name"`
 }
 type Instance struct {
-	Settings       json.RawMessage `json:"settings,omitempty" toml:"-"`
-	Implementation string          `json:"implementation"`
-	Args           []string        `json:"args"`
-	Config         string          `json:"config"`
+	Credentials    map[string]string `json:"credentials,omitempty"`
+	Settings       json.RawMessage   `json:"settings,omitempty" toml:"-"`
+	Implementation string            `json:"implementation"`
+	Args           []string          `json:"args"`
+	Config         string            `json:"config"`
 }
 type Registry struct {
 	Implementations map[string]Implementation `json:"implementations"`
 	Instances       map[string]Instance       `json:"instances"`
 }
 type Daemon struct {
+	AllowUnavailableConnectors bool `json:"allow_unavailable_connectors,omitempty" toml:"allow_unavailable_connectors"`
+	Queue                      struct {
+		Persist   bool   `json:"persist"`
+		StateFile string `json:"state_file,omitempty" toml:"state_file"`
+	} `json:"queue"`
+	Players        []string `json:"players,omitempty"`
 	SourceInstance string   `json:"source_instance,omitempty" toml:"source_instance"`
 	Connectors     []string `json:"connectors,omitempty"`
 	Playback       struct {
@@ -71,11 +79,14 @@ type Overrides struct {
 	Args       *[]string
 }
 type Selection struct {
-	DefaultSource string
-	Connectors    []connector.Options
-	Instance      string
-	Command       Command
-	ExpectedName  string
+	AllowUnavailableConnectors bool
+	QueueState                 string
+	Players                    []Player
+	DefaultSource              string
+	Connectors                 []connector.Options
+	Instance                   string
+	Command                    Command
+	ExpectedName               string
 }
 
 func Read(path string) ([]byte, error) {
@@ -172,7 +183,7 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		return selected, errors.New("unsupported ConfigLang version")
 	}
 	for id, impl := range r.Registry.Implementations {
-		if !name(id) || (impl.Kind != "playback" && impl.Kind != "connector") || impl.Executable == "" || impl.ExpectedName == "" {
+		if !name(id) || (impl.Kind != "playback" && impl.Kind != "connector" && impl.Kind != "player") || impl.Executable == "" || impl.ExpectedName == "" {
 			return selected, errors.New("invalid or unsupported implementation registration")
 		}
 	}
@@ -182,6 +193,12 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		}
 		if _, ok := r.Registry.Implementations[in.Implementation]; !ok {
 			return selected, errors.New("instance references unknown implementation")
+		}
+		if e := credentials.ValidateBindings(id, in.Credentials); e != nil {
+			return selected, errors.New("invalid credential references")
+		}
+		if len(in.Credentials) > 0 && r.Registry.Implementations[in.Implementation].Kind != "connector" {
+			return selected, errors.New("credential references require a connector")
 		}
 		if (in.Config != "" || len(in.Settings) > 0) && r.Registry.Implementations[in.Implementation].Kind == "playback" {
 			return selected, errors.New("instance config transfer is not supported yet; use args")
@@ -200,6 +217,7 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		return selected, errors.New("selected Playback instance has wrong kind")
 	}
 	selected = Selection{DefaultSource: r.Daemon.SourceInstance, Instance: id, Command: Command{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...)}, ExpectedName: impl.ExpectedName}
+	selected.AllowUnavailableConnectors = r.Daemon.AllowUnavailableConnectors
 	if o.Executable != nil {
 		if *o.Executable == "" {
 			return selected, errors.New("empty executable override")
@@ -212,6 +230,19 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 	}
 	if o.Args != nil {
 		selected.Command.Args = append([]string{}, (*o.Args)...)
+	}
+	if len(r.Daemon.Players) > 8 {
+		return Selection{}, errors.New("Player instance limit exceeded")
+	}
+	players := map[string]bool{}
+	for _, id := range r.Daemon.Players {
+		in, ok := r.Registry.Instances[id]
+		impl := r.Registry.Implementations[in.Implementation]
+		if !ok || players[id] || impl.Kind != "player" || in.Config != "" || len(in.Settings) != 0 {
+			return Selection{}, errors.New("invalid Player activation (use literal args, not private settings)")
+		}
+		players[id] = true
+		selected.Players = append(selected.Players, Player{ID: id, Command: Command{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...)}})
 	}
 	seen := map[string]bool{}
 	if len(r.Daemon.Connectors) > 16 {
@@ -251,7 +282,11 @@ func (r Response) Select(base string, o Overrides) (Selection, error) {
 		if json.Unmarshal(settings, &object) != nil || object == nil {
 			return Selection{}, errors.New("instance settings must be an object")
 		}
-		selected.Connectors = append(selected.Connectors, connector.Options{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...), ExpectedName: impl.ExpectedName, InstanceID: id, Settings: settings, Required: impl.Categories})
+		refs := map[string]string{}
+		for field, ref := range in.Credentials {
+			refs[field] = ref
+		}
+		selected.Connectors = append(selected.Connectors, connector.Options{Executable: relative(base, impl.Executable), Args: append([]string{}, in.Args...), ExpectedName: impl.ExpectedName, InstanceID: id, Settings: settings, Required: impl.Categories, SecretRefs: refs})
 	}
 	if selected.DefaultSource != "" {
 		found := false
@@ -340,4 +375,20 @@ func uniqueJSON(d *json.Decoder) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+// DefaultState selects a private per-user queue-state directory.
+func DefaultState() (string, error) {
+	base := os.Getenv("XDG_STATE_HOME")
+	if base == "" {
+		home, e := os.UserHomeDir()
+		if e != nil {
+			return "", e
+		}
+		base = filepath.Join(home, ".local", "state")
+	}
+	if !filepath.IsAbs(base) {
+		return "", errors.New("XDG_STATE_HOME must be absolute")
+	}
+	return filepath.Join(base, "dfmpd", "queue.json"), nil
 }

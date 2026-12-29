@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/dfmpd/dfmpd/internal/core"
+	"github.com/dfmpd/dfmpd/internal/credentials"
 	"github.com/dfmpd/dfmpd/internal/library"
+	"github.com/dfmpd/dfmpd/internal/playerprocess"
 )
 
 const (
@@ -28,6 +30,19 @@ func Serve(ctx context.Context, listener net.Listener, c *core.Core) error {
 	return ServeWithLibrary(ctx, listener, c, nil)
 }
 func ServeWithLibrary(ctx context.Context, listener net.Listener, c *core.Core, l *library.Library) error {
+	return ServeWithPlayers(ctx, listener, c, l, nil)
+}
+func ServeWithPlayers(ctx context.Context, listener net.Listener, c *core.Core, l *library.Library, players *playerprocess.Group) error {
+	return ServeWithServices(ctx, listener, c, Services{Library: l, Players: players})
+}
+
+type Services struct {
+	Library     *library.Library
+	Players     *playerprocess.Group
+	Credentials credentials.Store
+}
+
+func ServeWithServices(ctx context.Context, listener net.Listener, c *core.Core, services Services) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
@@ -65,7 +80,7 @@ func ServeWithLibrary(ctx context.Context, listener net.Listener, c *core.Core, 
 		go func() {
 			defer workers.Done()
 			defer func() { conn.Close(); mu.Lock(); delete(connections, conn); mu.Unlock() }()
-			serveLibraryConnection(ctx, conn, c, l)
+			serveServicesConnection(ctx, conn, c, services)
 		}()
 	}
 }
@@ -73,6 +88,12 @@ func serveConnection(ctx context.Context, conn net.Conn, c *core.Core) {
 	serveLibraryConnection(ctx, conn, c, nil)
 }
 func serveLibraryConnection(ctx context.Context, conn net.Conn, c *core.Core, l *library.Library) {
+	servePlayerConnection(ctx, conn, c, l, nil)
+}
+func servePlayerConnection(ctx context.Context, conn net.Conn, c *core.Core, l *library.Library, players *playerprocess.Group) {
+	serveServicesConnection(ctx, conn, c, Services{Library: l, Players: players})
+}
+func serveServicesConnection(ctx context.Context, conn net.Conn, c *core.Core, services Services) {
 	reader := bufio.NewReaderSize(conn, MaxMessageBytes)
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(ReadTimeout)); err != nil {
@@ -92,7 +113,7 @@ func serveLibraryConnection(ctx context.Context, conn net.Conn, c *core.Core, l 
 		if serveSubscription(ctx, conn, c, frame) {
 			return
 		}
-		out := handleLibrary(ctx, c, l, frame)
+		out := handleCredentials(ctx, c, services, frame)
 		if out != nil && writeResponse(conn, out) != nil {
 			return
 		}

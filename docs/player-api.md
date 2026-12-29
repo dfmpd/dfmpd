@@ -10,6 +10,7 @@ client transportはSDKの `control` パッケージ。プラグイン通信と�
 | メソッド | params | 結果 |
 |---|---|---|
 | `player.state` | `{}` | 下記スナップショット |
+| `player.instances` | `{}` | Core管理のPlayerプロセスのinstance_id/state。実行パスや診断は非公開 |
 | `player.start` | `{}` | 現在の開始／再開の受付 |
 | `player.toggle` | `{}` | Core内で判断する原子的なPlayPause |
 | `player.seek_relative` | `{seconds,generation?,boot_id?}` | 相対シークの受付 |
@@ -86,7 +87,8 @@ stopped/ended/failed/unknown（該当なしは省略）。既存stateのidleを�
 - Stop：進行中Resolveの意図を無効化する。成功受付と停止の観測を区別し、確認前はstopping。繰り返し可能。
 - 変更操作のタイムアウトはoutcome=unknownを維持し、自動再送しない。
 
-Next/Previousは引き続きPlayingのみ。Paused/Stoppedでは状態を変更せず未対応エラー。
+Next/PreviousはPlayingでは再生、Pausedでは能力を検証してPause状態のまま読込、
+Stoppedでは選択だけ変更する。Queue編集・モードの現行仕様は[queue.md](queue.md)を参照。
 自然EOFから次曲のResolve中はsession_activeを維持し、最後の曲でのみ終了する。
 Resolve失敗時は元の再生を維持する。世代・意図トークンの一致しない遅延完了は破棄する。
 シーク成功を`seek_revision`で識別する。PlayerのSetPositionはboot_idとgenerationを

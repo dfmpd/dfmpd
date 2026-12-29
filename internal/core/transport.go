@@ -97,7 +97,7 @@ func (c *Core) observe(s playback.Status, q *queueState) playback.Status {
 		s.Position = nil
 		return s
 	}
-	if s.Idle && t.active {
+	if s.Idle && t.active && s.State != playback.Loading {
 		t.active = false
 		t.reason = "ended"
 		if s.EndReason != "eof" {

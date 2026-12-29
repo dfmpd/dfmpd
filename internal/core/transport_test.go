@@ -81,6 +81,61 @@ func TestTransportObservationsCannotResurrectStoppedSession(t *testing.T) {
 		t.Fatal("unknown result kept publication active")
 	}
 }
+
+func TestLoadingIdleDoesNotEndAcceptedSession(t *testing.T) {
+	c := &Core{transport: transport{active: true}}
+	q := &queueState{outcome: "accepted"}
+	loading := playback.Status{State: playback.Loading, Idle: true}
+	if s := c.observe(loading, q); s.State != playback.Loading || !c.transport.active || c.transport.reason != "" {
+		t.Fatal("initial Idle ended accepted load")
+	}
+	c.observe(playback.Status{State: playback.Playing}, q)
+	if !c.transport.active {
+		t.Fatal("loaded media did not retain session")
+	}
+	c.transport.reason = "stopped"
+	if s := c.observe(loading, q); s.State != playback.Idle {
+		t.Fatal("loading resurrected explicit Stop")
+	}
+}
+
+type volumeQueuePlayer struct{ queuePlayer }
+
+func (p *volumeQueuePlayer) SetVolume(context.Context, float64) error { return nil }
+
+func TestVolumeDuringResolveDoesNotCancelPlaybackIntent(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	c := NewObserved(t.Context(), &volumeQueuePlayer{}, map[string]source.Resolver{"home": resolverFunc(func(ctx context.Context, _ string) (media.Descriptor, error) {
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return media.Descriptor{}, ctx.Err()
+		}
+		return media.Descriptor{Location: "private"}, nil
+	})})
+	defer c.Close()
+	id := queueCall(t, c, Command{Operation: QueueAdd, Identity: media.Identity{SourceID: "home", ItemID: "one"}}).Entries[0].EntryID
+	done := make(chan error, 1)
+	go func() { _, e := c.Queue(t.Context(), Command{Operation: QueuePlay, EntryID: id}); done <- e }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("resolve not entered")
+	}
+	if _, e := c.Execute(t.Context(), Command{Operation: Volume, Percent: 25}); e != nil {
+		t.Fatal(e)
+	}
+	close(release)
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal("volume canceled resolve", e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("resolve did not commit")
+	}
+}
 func TestPauseWhileResolvingAndStopWins(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	p := &queuePlayer{state: playback.Status{State: playback.Idle, Idle: true}}

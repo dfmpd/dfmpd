@@ -563,6 +563,29 @@ Navidrome and MPRIS remain future milestones; no external-plugin contract is
 frozen. Keep this document as a living plan and distinguish validated behavior
 from future ambitions.
 
+## Linux daily-use target (2026-12-30)
+
+The current cross-project plan is [docs/daily-use.md](../docs/daily-use.md).
+Source / Playback / Metadata / Player / ConfigLang are the agreed categories;
+Artwork and Lyrics remain existing wire contracts until explicit migration.
+
+- [x] Record daily-use scope, user decisions, acceptance gates and staged work.
+- [x] Launch configured independent Players from the daemon, isolate/reap their groups and expose process status without forwarding private diagnostics.
+- [ ] Validate Core-managed MPRIS with real D-Bus and desktop login service lifecycle.
+- [x] Validate Core-managed MPRIS against real Navidrome/mpv under private D-Bus, race-built binaries and null audio; desktop/login acceptance remains open.
+- [x] Generalize Queue editing/batches/revisions, paused/stopped navigation, repeat/shuffle and persistence.
+- [x] Add Navidrome hierarchy and read-only Playlist expansion to generic Queue operations.
+- [x] Add Core Credentials mediation, Linux Secret Service, reference-only settings and account setup.
+- [ ] Migrate Metadata capabilities and implement cross-provider adoption/chapters without Playback dependence.
+- [x] Add yt-dlp Source and explicitly selected mpv/mpvpaper video Playback.
+- [x] Deliver tested Quickshell client specification and ja/en CLI localization.
+- [x] Provide current Quickshell handoff contract with framing, state/seek safety, chunked information, missing APIs and UI acceptance cases; future APIs/localization remain open.
+- [ ] Validate optional Music Presence/MA routes and document real-system limitations.
+- [ ] Complete audible/video/service/long-running daily-use acceptance and fix discovered defects.
+
+Quickshell UI itself is outside this task. No commit/push/publication is authorized
+for this work. Ordinary unit success does not establish desktop acceptance.
+
 *Let it rip!*
 
 ### Runtime connector switching
@@ -583,3 +606,18 @@ from future ambitions.
 - [x] Human-readable status, read-only doctor and systemd user service definition.
 - [x] Track development setup/E2E helpers under contrib/development.
 - [ ] Desktop/login-service and audible-output acceptance on the target machine.
+
+### Daily-use validation boundaries
+
+- [x] Explicit Player restart without replay; optional unavailable connectors with explicit reload recovery.
+- [x] Private keyring fixture covers read/write/create/delete, locked/missing/conflict and no public read API.
+- [x] Atomic setup helper writes references using explicit --keyring; no personal keyring changed by tests.
+- [x] Actual transient systemd user service SIGKILL/restart and safe stale socket recovery.
+- [x] Persistent queue restores stopped; mixed Navidrome/video transport stress 30 cycles, stable daemon FD count.
+- [x] Actual installed yt-dlp on own localhost fixture, mpv null rendering and real Wayland mpvpaper renderer (null audio).
+- [ ] Real YouTube test using an authorized test URL; audible desktop/login acceptance.
+- [ ] Cross-provider Metadata/Chapters migration remains planned, separate from current Metadata/Artwork/Lyrics API.
+- [ ] Native credential backends for Windows/macOS and GUI configuration management.
+
+- [x] Real Source SIGKILL / explicit reload retains Queue IDs; real external FLAC and Playback SIGKILL/SIGSTOP recovery tests passed.
+- Validation record: [docs/daily-use-validation.md](../docs/daily-use-validation.md).

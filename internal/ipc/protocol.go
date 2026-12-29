@@ -12,6 +12,7 @@ import (
 
 	sdkprotocol "github.com/dfmpd/dfmpd-sdk/protocol"
 	"github.com/dfmpd/dfmpd/internal/core"
+	"github.com/dfmpd/dfmpd/internal/credentials"
 	"github.com/dfmpd/dfmpd/internal/playback"
 )
 
@@ -112,20 +113,21 @@ func handle(ctx context.Context, c *core.Core, frame []byte) *response {
 func dispatch(ctx context.Context, c *core.Core, id json.RawMessage, method string, params json.RawMessage) *response {
 	command := core.Command{}
 	switch method {
-	case "queue.add", "queue.list", "queue.remove", "queue.play", "queue.next", "queue.previous":
+	case "queue.add", "queue.list", "queue.remove", "queue.play", "queue.next", "queue.previous", "queue.add_many", "queue.move", "queue.clear", "queue.configure":
 		return dispatchQueue(ctx, c, id, method, params)
 	case "daemon.info":
 		if !parameters(params, &struct{}{}) {
 			return failure(id, -32602, "Invalid params")
 		}
 		return &response{JSONRPC: "2.0", ID: id, Result: struct {
-			APIVersion    int  `json:"api_version"`
-			Batch         bool `json:"batch"`
-			Queue         bool `json:"queue"`
-			Player        bool `json:"player"`
-			Subscriptions bool `json:"subscriptions"`
-			Information   bool `json:"information"`
-		}{1, false, true, true, true, true}}
+			Extensions    []string `json:"extensions"`
+			APIVersion    int      `json:"api_version"`
+			Batch         bool     `json:"batch"`
+			Queue         bool     `json:"queue"`
+			Player        bool     `json:"player"`
+			Subscriptions bool     `json:"subscriptions"`
+			Information   bool     `json:"information"`
+		}{[]string{"queue-edit-v1", "queue-modes-v1", "queue-state-v1", "source-children-v1", "source-import-v1", "managed-player-v1"}, 1, false, true, true, true, true}}
 	case "playback.play":
 		var p struct {
 			Location string `json:"location"`
@@ -202,11 +204,17 @@ func operationError(id json.RawMessage, err error) *response {
 	var e *playback.Error
 	var queueErr *core.QueueError
 	var informationError *sdkprotocol.Error
+	var credentialError *credentials.Error
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		kind, code, message = "timed_out", -32001, "Request timed out; outcome may be unknown"
 	case errors.Is(err, context.Canceled):
 		kind, code, message = "canceled", -32002, "Request canceled; outcome may be unknown"
+	case errors.As(err, &credentialError):
+		kind, code, message = string(credentialError.Code), -32030, "Credential operation failed"
+		if credentialError.Code == credentials.Invalid {
+			code, message = -32602, "Invalid credential parameters"
+		}
 	case errors.As(err, &informationError):
 		kind, code, message = string(informationError.Code), -32020, "Information operation failed"
 		if informationError.Code == sdkprotocol.InvalidInput {

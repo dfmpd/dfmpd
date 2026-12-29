@@ -86,3 +86,8 @@ type Adapter interface {
 type VolumeAdapter interface {
 	SetVolume(context.Context, float64) error
 }
+
+// PausedAdapter optionally loads a new input without briefly resuming it.
+type PausedAdapter interface {
+	PlayPaused(context.Context, Input) error
+}

@@ -15,8 +15,10 @@ import (
 	"github.com/dfmpd/dfmpd/internal/config"
 	"github.com/dfmpd/dfmpd/internal/core"
 	"github.com/dfmpd/dfmpd/internal/ipc"
+	"github.com/dfmpd/dfmpd/internal/keyring"
 	"github.com/dfmpd/dfmpd/internal/library"
 	"github.com/dfmpd/dfmpd/internal/playback/plugin"
+	"github.com/dfmpd/dfmpd/internal/playerprocess"
 	"github.com/dfmpd/dfmpd/internal/source/local"
 )
 
@@ -83,6 +85,15 @@ func main() {
 		if next.Instance != selected.Instance || next.ExpectedName != selected.ExpectedName || !reflect.DeepEqual(next.Command, selected.Command) {
 			return nil, "", errors.New("Playback changes require daemon restart")
 		}
+		if !reflect.DeepEqual(next.Players, selected.Players) {
+			return nil, "", errors.New("Player registration changes require daemon restart")
+		}
+		if next.QueueState != selected.QueueState {
+			return nil, "", errors.New("Queue persistence changes require daemon restart")
+		}
+		if next.AllowUnavailableConnectors != selected.AllowUnavailableConnectors {
+			return nil, "", errors.New("connector startup policy changes require daemon restart")
+		}
 		return next.Connectors, next.DefaultSource, nil
 	}
 	if err := runSelectedWithReload(ctx, selected, loader); err != nil {
@@ -105,7 +116,7 @@ func runSelected(ctx context.Context, selected config.Selection) error {
 	return runSelectedWithReload(ctx, selected, nil)
 }
 func runSelectedWithReload(ctx context.Context, selected config.Selection, loader library.Loader) (err error) {
-	socket, err := ipc.Listen(os.Getenv("XDG_RUNTIME_DIR"))
+	socket, err := ipc.ListenRecover(os.Getenv("XDG_RUNTIME_DIR"))
 	if err != nil {
 		return err
 	}
@@ -114,7 +125,8 @@ func runSelectedWithReload(ctx context.Context, selected config.Selection, loade
 	if err != nil {
 		return err
 	}
-	collection, err := library.Open(ctx, selected.Connectors)
+	secrets := keyring.New()
+	collection, err := library.OpenWithAvailability(ctx, selected.Connectors, selected.AllowUnavailableConnectors, secrets)
 	if err != nil {
 		_ = adapter.Close()
 		return err
@@ -129,8 +141,14 @@ func runSelectedWithReload(ctx context.Context, selected config.Selection, loade
 	}
 	resolvers := collection.Resolvers()
 	resolvers[local.ID] = local.Resolver{}
-	session := core.NewObserved(ctx, adapter, resolvers)
+	session, e := core.NewPersistent(ctx, adapter, resolvers, selected.QueueState)
+	if e != nil {
+		_ = adapter.Close()
+		return e
+	}
 	defer func() { err = errors.Join(err, session.Close()) }()
+	players := playerprocess.Start(selected.Players, socket.Path())
+	defer func() { err = errors.Join(err, players.Close()) }()
 	fmt.Fprintln(os.Stderr, "dfmpd listening on", socket.Path())
-	return ipc.ServeWithLibrary(ctx, socket.UnixListener, session, collection)
+	return ipc.ServeWithServices(ctx, socket.UnixListener, session, ipc.Services{Library: collection, Players: players, Credentials: secrets})
 }

@@ -19,7 +19,12 @@ const (
 	QueuePlay        Operation = "queue.play"
 	QueueNext        Operation = "queue.next"
 	QueuePrevious    Operation = "queue.previous"
+	QueueAddMany     Operation = "queue.add_many"
+	QueueMove        Operation = "queue.move"
+	QueueClear       Operation = "queue.clear"
+	QueueConfigure   Operation = "queue.configure"
 	MaxQueueEntries            = 1024
+	MaxBatchEntries            = MaxQueueEntries
 	MaxPageLimit               = 100
 	DefaultPageLimit           = 20
 	MaxItemIDBytes             = 2048
@@ -44,25 +49,34 @@ type Entry struct {
 // An unknown outcome may have replaced it; only explicit successful play/stop
 // establishes a new known outcome. Status cannot identify the loaded track.
 type QueueResult struct {
-	Entries          []Entry `json:"entries"`
-	Total            int     `json:"total"`
-	Offset           int     `json:"offset"`
-	NextOffset       *int    `json:"next_offset"`
-	Revision         uint64  `json:"revision"`
-	SelectedEntryID  string  `json:"selected_entry_id,omitempty"`
-	AttemptedEntryID string  `json:"attempted_entry_id,omitempty"`
-	Outcome          string  `json:"outcome"` // none, accepted, unknown
+	Repeat           string   `json:"repeat"`
+	Shuffle          bool     `json:"shuffle"`
+	AddedEntryIDs    []string `json:"added_entry_ids,omitempty"`
+	Entries          []Entry  `json:"entries"`
+	Total            int      `json:"total"`
+	Offset           int      `json:"offset"`
+	NextOffset       *int     `json:"next_offset"`
+	Revision         uint64   `json:"revision"`
+	SelectedEntryID  string   `json:"selected_entry_id,omitempty"`
+	AttemptedEntryID string   `json:"attempted_entry_id,omitempty"`
+	Outcome          string   `json:"outcome"` // none, accepted, unknown
 }
 type queueState struct {
-	entries   []Entry
-	nextID    uint64
-	revision  uint64
-	selected  string
-	attempted string
-	outcome   string
-	sources   map[string]source.Resolver
-	metadata  media.Metadata
-	releases  []func()
+	persistence *queuePersistence
+	current     *Entry
+	repeat      string
+	shuffle     bool
+	order       []string
+	history     []string
+	entries     []Entry
+	nextID      uint64
+	revision    uint64
+	selected    string
+	attempted   string
+	outcome     string
+	sources     map[string]source.Resolver
+	metadata    media.Metadata
+	releases    []func()
 }
 
 func (q *queueState) snapshot(offset, limit int) QueueResult {
@@ -79,6 +93,7 @@ func (q *queueState) snapshot(offset, limit int) QueueResult {
 		entries = append(entries, q.entries[offset:end]...)
 	}
 	out := QueueResult{Entries: entries, Total: total, Offset: offset, Revision: q.revision, SelectedEntryID: q.selected, AttemptedEntryID: q.attempted, Outcome: q.outcome}
+	out.Repeat, out.Shuffle = q.repeatMode(), q.shuffle
 	if end < total {
 		out.NextOffset = &end
 	}
@@ -98,6 +113,8 @@ func (q *queueState) directPlay(ctx context.Context, a playback.Adapter, input p
 	err := a.Play(ctx, input)
 	if err == nil && ctx.Err() == nil {
 		q.selected = ""
+		q.current = nil
+		q.history = nil
 		q.metadata = media.Metadata{}
 		q.releaseAll()
 		q.outcome = "none"
@@ -128,15 +145,34 @@ func (q *queueState) play(ctx context.Context, a playback.Adapter, index int) er
 	return q.playResolved(ctx, a, index, descriptor)
 }
 func (q *queueState) playResolved(ctx context.Context, a playback.Adapter, index int, descriptor media.Descriptor) error {
+	return q.playResolvedNavigation(ctx, a, index, descriptor, "")
+}
+func (q *queueState) playResolvedNavigation(ctx context.Context, a playback.Adapter, index int, descriptor media.Descriptor, navigation Operation) error {
 	entry := q.entries[index]
+	return q.playEntry(ctx, a, entry, descriptor, navigation, false)
+}
+func (q *queueState) playEntry(ctx context.Context, a playback.Adapter, entry Entry, descriptor media.Descriptor, navigation Operation, paused bool) error {
+	previousSelected := q.selected
 	// From this point even an error may follow partial backend execution.
 	q.uncertain(entry.EntryID)
 	if descriptor.Release != nil {
 		q.releases = append(q.releases, descriptor.Release)
 	}
-	err := a.Play(ctx, playback.Input{Location: descriptor.Location, Kind: descriptor.Kind})
+	input := playback.Input{Location: descriptor.Location, Kind: descriptor.Kind}
+	var err error
+	if paused {
+		err = a.(playback.PausedAdapter).PlayPaused(ctx, input)
+	} else {
+		err = a.Play(ctx, input)
+	}
 	if err == nil && ctx.Err() == nil {
+		q.recordNavigation(previousSelected, entry.EntryID, navigation)
 		q.selected = entry.EntryID
+		current := entry
+		q.current = &current
+		if q.index(entry.EntryID) < 0 {
+			q.selected = ""
+		}
 		q.metadata = descriptor.Metadata
 		previous := q.releases
 		q.releases = nil
@@ -157,8 +193,13 @@ func (q *queueState) playResolved(ctx context.Context, a playback.Adapter, index
 	return err
 }
 func (q *queueState) execute(ctx context.Context, a playback.Adapter, cmd Command) (QueueResult, error) {
+	if cmd.ExpectedRevision != nil && *cmd.ExpectedRevision != q.revision {
+		return QueueResult{}, queueError("revision_conflict", "queue changed")
+	}
 	var err error
 	switch cmd.Operation {
+	case QueueAddMany, QueueMove, QueueClear, QueueConfigure:
+		return q.edit(cmd)
 	case QueueAdd:
 		id := cmd.Identity
 		if id.SourceID == "" || id.ItemID == "" || len(id.SourceID) > MaxSourceIDBytes || len(id.ItemID) > MaxItemIDBytes || !utf8.ValidString(id.SourceID) || !utf8.ValidString(id.ItemID) {
@@ -173,6 +214,7 @@ func (q *queueState) execute(ctx context.Context, a playback.Adapter, cmd Comman
 		q.nextID++
 		entry := Entry{EntryID: strconv.FormatUint(q.nextID, 10), Identity: id}
 		q.entries = append(q.entries, entry)
+		q.insertOrder([]Entry{entry})
 		q.revision++
 		return q.snapshot(len(q.entries)-1, 1), nil
 	case QueueList:
@@ -185,10 +227,14 @@ func (q *queueState) execute(ctx context.Context, a playback.Adapter, cmd Comman
 		if index < 0 {
 			return QueueResult{}, queueError("not_found", "queue entry does not exist")
 		}
-		if cmd.EntryID == q.selected || cmd.EntryID == q.attempted {
-			return QueueResult{}, queueError("entry_in_use", "select another item or use direct playback before removing this entry")
+		if cmd.EntryID == q.attempted {
+			return QueueResult{}, queueError("entry_in_use", "uncertain playback attempt still references this entry")
+		}
+		if cmd.EntryID == q.selected {
+			q.selected = ""
 		}
 		q.entries = append(q.entries[:index], q.entries[index+1:]...)
+		q.pruneOrder()
 		q.revision++
 	case QueuePlay:
 		index := q.index(cmd.EntryID)
@@ -246,6 +292,9 @@ func (c *Core) Queue(ctx context.Context, command Command) (QueueResult, error) 
 	if prepared.err != nil {
 		return QueueResult{}, prepared.err
 	}
+	if prepared.selectionOnly {
+		return prepared.queue, nil
+	}
 	defer func() { _ = c.submit(c.ctx, Command{Operation: finishResolve, IntentToken: prepared.token}) }()
 	c.sourceMu.RLock()
 	resolver := c.sources[prepared.entry.Identity.SourceID]
@@ -266,7 +315,7 @@ func (c *Core) Queue(ctx context.Context, command Command) (QueueResult, error) 
 		}
 		return QueueResult{}, e
 	}
-	out := c.submit(ctx, Command{Operation: commitQueue, EntryID: prepared.entry.EntryID, Descriptor: &d, Generation: prepared.token})
+	out := c.submit(ctx, Command{Operation: commitQueue, EntryID: prepared.entry.EntryID, Descriptor: &d, Generation: prepared.token, Navigation: command.Navigation, target: command.target})
 	return out.queue, out.err
 }
 func (q *queueState) releaseAll() {
@@ -275,37 +324,64 @@ func (q *queueState) releaseAll() {
 	}
 	q.releases = nil
 }
-func (q *queueState) prepare(ctx context.Context, a playback.Adapter, cmd Command) (Entry, error) {
+func (q *queueState) prepare(ctx context.Context, a playback.Adapter, cmd Command) (Entry, playback.State, error) {
+	fail := func(kind, message string) (Entry, playback.State, error) {
+		return Entry{}, "", queueError(kind, message)
+	}
+	if cmd.ExpectedRevision != nil && *cmd.ExpectedRevision != q.revision {
+		return fail("revision_conflict", "queue changed")
+	}
+	if cmd.target != nil {
+		if q.current == nil || *q.current != *cmd.target {
+			return fail("stale_state", "current item changed")
+		}
+		return *cmd.target, playback.Playing, nil
+	}
 	index := q.index(cmd.EntryID)
+	mode := playback.Playing
 	if cmd.Navigation == QueueNext || cmd.Navigation == QueuePrevious {
 		if q.outcome == "unknown" {
-			return Entry{}, queueError("outcome_unknown", "explicitly play before navigating")
+			return fail("outcome_unknown", "explicit play or stop is required")
 		}
-		index = q.index(q.selected)
-		if index < 0 {
-			return Entry{}, queueError("no_selection", "no queue entry selected")
-		}
-		if q.outcome != "accepted" {
-			return Entry{}, queueError("unsupported_state", "navigation requires accepted playback")
+		if q.index(q.selected) < 0 {
+			return fail("no_selection", "no queue entry selected")
 		}
 		status, e := a.Status(ctx)
 		if e != nil {
-			return Entry{}, e
+			return Entry{}, "", e
 		}
-		if status.State != playback.Playing || status.Paused || status.Idle {
-			return Entry{}, queueError("unsupported_state", "navigation requires playing state")
+		switch {
+		case status.State == playback.Loading:
+			return fail("unsupported_state", "navigation unavailable while loading")
+		case status.State == playback.Failed:
+			return fail("unsupported_state", "Playback is unavailable")
+		case status.Idle || status.State == playback.Idle:
+			mode = playback.Idle
+		case status.State == playback.Paused || status.Paused:
+			if !canLoadPaused(a) {
+				return fail("unsupported_state", "paused loading is not supported by this Playback")
+			}
+			mode = playback.Paused
+		case status.State != playback.Playing:
+			return fail("unsupported_state", "navigation unavailable while loading or failed")
 		}
-		if cmd.Navigation == QueueNext {
-			index++
-		} else {
-			index--
-		}
-		if index < 0 || index >= len(q.entries) {
-			return Entry{}, queueError("queue_boundary", "no adjacent entry")
+		index = q.index(q.neighbor(cmd.Navigation))
+		if index < 0 {
+			return fail("queue_boundary", "no adjacent entry")
 		}
 	}
 	if index < 0 {
-		return Entry{}, queueError("not_found", "queue entry does not exist")
+		return fail("not_found", "queue entry does not exist")
 	}
-	return q.entries[index], nil
+	return q.entries[index], mode, nil
+}
+
+func canLoadPaused(a playback.Adapter) bool {
+	if _, ok := a.(playback.PausedAdapter); !ok {
+		return false
+	}
+	if v, ok := a.(interface{ SupportsPausedLoad() bool }); ok {
+		return v.SupportsPausedLoad()
+	}
+	return true
 }

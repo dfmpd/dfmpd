@@ -147,7 +147,7 @@ func TestRealMPVFailureRecovery(t *testing.T) {
 			if err := call("daemon.info", nil, nil); err != nil {
 				t.Fatalf("daemon unavailable: %v", err)
 			}
-			if err := call("queue.list", nil, &page); err != nil || page.Total != 1 || page.SelectedEntryID != entry || page.Outcome != "accepted" {
+			if err := call("queue.list", nil, &page); err != nil || page.Total != 1 || page.SelectedEntryID != entry || page.Outcome != "unknown" {
 				t.Fatalf("queue changed after failed stop: %+v %v", page, err)
 			}
 			if err := call("playback.status", nil, nil); err == nil {

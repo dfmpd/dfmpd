@@ -33,6 +33,12 @@ func (p *queuePlayer) Play(ctx context.Context, input playback.Input) error {
 	p.state = playback.Status{State: playback.Playing}
 	return nil
 }
+func (p *queuePlayer) PlayPaused(ctx context.Context, input playback.Input) error {
+	if e := p.Play(ctx, input); e != nil {
+		return e
+	}
+	return p.Pause(ctx)
+}
 func (p *queuePlayer) Pause(context.Context) error {
 	p.state.State = playback.Paused
 	p.state.Paused = true
@@ -105,26 +111,25 @@ func TestQueueLifecycle(t *testing.T) {
 		t.Fatal("replay did not resolve afresh")
 	}
 	c.Execute(context.Background(), Command{Operation: Pause})
-	_, err = c.Queue(context.Background(), Command{Operation: QueueNext})
-	queueKind(t, err, "unsupported_state")
-	if p.state.State != playback.Paused || len(p.inputs) != 3 {
-		t.Fatal("next changed paused playback")
+	queueCall(t, c, Command{Operation: QueueNext})
+	if p.state.State != playback.Paused || len(p.inputs) != 4 {
+		t.Fatal("next did not preserve paused playback")
 	}
 	c.Execute(context.Background(), Command{Operation: Stop})
-	_, err = c.Queue(context.Background(), Command{Operation: QueueNext})
-	queueKind(t, err, "unsupported_state")
-	_, err = c.Queue(context.Background(), Command{Operation: QueueRemove, EntryID: first})
-	queueKind(t, err, "entry_in_use")
+	queueCall(t, c, Command{Operation: QueuePrevious})
+	if p.state.State != playback.Idle || len(p.inputs) != 4 {
+		t.Fatal("stopped navigation started playback")
+	}
+	queueCall(t, c, Command{Operation: QueueRemove, EntryID: first})
 	queueCall(t, c, Command{Operation: QueueRemove, EntryID: duplicate})
 	// Legacy direct play neither adds nor empties the queue and detaches selection.
 	if _, err := c.Execute(context.Background(), Command{Operation: Play, Input: playback.Input{Location: "legacy"}}); err != nil {
 		t.Fatal(err)
 	}
 	page = queueCall(t, c, Command{Operation: QueueList, Limit: 20})
-	if page.Total != 2 || page.SelectedEntryID != "" || page.Outcome != "none" {
+	if page.Total != 1 || page.SelectedEntryID != "" || page.Outcome != "none" {
 		t.Fatalf("legacy play: %+v", page)
 	}
-	queueCall(t, c, Command{Operation: QueueRemove, EntryID: first})
 	if p.inputs[len(p.inputs)-1] != "legacy" {
 		t.Fatal("remove stopped unrelated direct playback")
 	}

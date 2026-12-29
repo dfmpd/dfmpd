@@ -22,22 +22,26 @@ type Controls struct {
 	CanVolume   bool `json:"can_volume"`
 }
 type Snapshot struct {
-	SessionActive bool           `json:"session_active"`
-	Transition    string         `json:"transition,omitempty"`
-	StopReason    string         `json:"stop_reason,omitempty"`
-	SeekRevision  uint64         `json:"seek_revision"`
-	BootID        string         `json:"boot_id"`
-	Revision      uint64         `json:"revision"`
-	Generation    uint64         `json:"generation"`
-	State         playback.State `json:"state"`
-	Current       *Current       `json:"current,omitempty"`
-	Position      *float64       `json:"position_seconds,omitempty"`
-	Duration      *float64       `json:"duration_seconds,omitempty"`
-	Volume        *float64       `json:"volume_percent,omitempty"`
-	ObservedAt    time.Time      `json:"observed_at"`
-	Rate          float64        `json:"rate"`
-	Outcome       string         `json:"outcome"`
-	Controls      Controls       `json:"controls"`
+	Persistence   *PersistenceStatus `json:"persistence,omitempty"`
+	QueueRevision uint64             `json:"queue_revision"`
+	Repeat        string             `json:"repeat"`
+	Shuffle       bool               `json:"shuffle"`
+	SessionActive bool               `json:"session_active"`
+	Transition    string             `json:"transition,omitempty"`
+	StopReason    string             `json:"stop_reason,omitempty"`
+	SeekRevision  uint64             `json:"seek_revision"`
+	BootID        string             `json:"boot_id"`
+	Revision      uint64             `json:"revision"`
+	Generation    uint64             `json:"generation"`
+	State         playback.State     `json:"state"`
+	Current       *Current           `json:"current,omitempty"`
+	Position      *float64           `json:"position_seconds,omitempty"`
+	Duration      *float64           `json:"duration_seconds,omitempty"`
+	Volume        *float64           `json:"volume_percent,omitempty"`
+	ObservedAt    time.Time          `json:"observed_at"`
+	Rate          float64            `json:"rate"`
+	Outcome       string             `json:"outcome"`
+	Controls      Controls           `json:"controls"`
 }
 
 func cloneSnapshot(s Snapshot) Snapshot {
@@ -56,6 +60,11 @@ func (c *Core) publish(s playback.Status, q *queueState) {
 	c.stateMu.Lock()
 	defer c.stateMu.Unlock()
 	out := Snapshot{SessionActive: c.transport.active || c.transport.pending != 0 || c.transport.advancing, Transition: c.transport.transition, StopReason: c.transport.reason, SeekRevision: c.transport.seekRevision, BootID: c.snapshot.BootID, Revision: c.snapshot.Revision + 1, Generation: c.generation, State: s.State, Position: s.Position, Duration: s.Duration, Volume: s.Volume, ObservedAt: time.Now(), Rate: 1, Outcome: q.outcome}
+	out.QueueRevision, out.Repeat, out.Shuffle = q.revision, q.repeatMode(), q.shuffle
+	if q.persistence != nil {
+		state := q.persistence.status()
+		out.Persistence = &state
+	}
 	if out.State == "" {
 		out.State = playback.Idle
 	}
@@ -66,13 +75,19 @@ func (c *Core) publish(s playback.Status, q *queueState) {
 		if out.Duration == nil {
 			out.Duration = q.metadata.DurationSeconds
 		}
+	} else if q.current != nil && q.outcome != "unknown" {
+		out.Current = &Current{Identity: q.current.Identity, Metadata: q.metadata}
+		if out.Duration == nil {
+			out.Duration = q.metadata.DurationSeconds
+		}
 	}
 	known := q.outcome != "unknown" && out.State != playback.Failed
 	if !known {
 		out.SessionActive = false
 	}
 	known = known && !c.transport.stopping
-	out.Controls = Controls{CanPlay: known && (out.Current != nil || c.transport.direct != nil || c.transport.active), CanPause: known && !s.Idle, CanSeek: known && !s.Idle && s.Position != nil, CanNext: known && s.State == playback.Playing && index >= 0 && index+1 < len(q.entries), CanPrevious: known && s.State == playback.Playing && index > 0, CanVolume: known && s.Volume != nil}
+	navigationState := s.State == playback.Playing || s.State == playback.Paused && c.pausedLoad || s.State == playback.Idle
+	out.Controls = Controls{CanPlay: known && (out.Current != nil || c.transport.direct != nil || c.transport.active), CanPause: known && !s.Idle, CanSeek: known && !s.Idle && s.Position != nil, CanNext: known && navigationState && q.neighbor(QueueNext) != "", CanPrevious: known && navigationState && q.neighbor(QueuePrevious) != "", CanVolume: known && s.Volume != nil}
 	c.snapshot = cloneSnapshot(out)
 	for id, ch := range c.subscribers {
 		select {

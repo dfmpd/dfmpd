@@ -85,3 +85,18 @@ current playback and queued identities unchanged. See docs/configuration.md.
 failure. It never starts or restarts anything. `status`/`state` use human output;
 `--json` keeps machine-readable results. Stop preserves the selected item but
 Resume cannot start it; use Play to restart from the beginning.
+
+## Core-managed Player processes
+
+`dfmpc players` lists configured independent Player process states. The daemon
+launches these clients through `players` configuration; the CLI never starts
+or manages the daemon. `running` confirms process creation, not successful
+desktop publication. See `docs/configuration.md` for registration and lifecycle.
+
+Daily-use additions: `albums|artists|playlists`, `play album|playlist INSTANCE ID`,
+`play URL`, `play-url INSTANCE URL`, queue `add-many|move|clear|album|playlist`,
+`repeat off|track|queue`, `shuffle on|off`, `player restart INSTANCE` and
+`credential status|delete INSTANCE REF` / `credential set INSTANCE REF --stdin`.
+`--lang ja|en` changes human presentation; `--json` remains locale independent.
+See docs/development-setup.md, docs/queue.md, docs/credentials.md and
+[Quickshell contract](../../docs/quickshell-client.md).

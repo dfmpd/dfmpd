@@ -278,6 +278,35 @@ func (p *Proxy) Play(ctx context.Context, in playback.Input) error {
 	}
 	return p.command(ctx, "playback.play", sdk.Input{Location: in.Location, Kind: in.Kind})
 }
+
+func (p *Proxy) SupportsPausedLoad() bool {
+	for _, op := range p.caps.Operations {
+		if op == "play_paused" {
+			return true
+		}
+	}
+	return false
+}
+func (p *Proxy) PlayPaused(ctx context.Context, in playback.Input) error {
+	if !p.SupportsPausedLoad() {
+		return &playback.Error{Code: playback.Rejected, Message: "paused loading unsupported"}
+	}
+	if in.Kind != "" && in.Kind != "local-file" && in.Kind != "http" {
+		return &playback.Error{Code: playback.InvalidInput, Message: "unsupported input kind"}
+	}
+	if in.Kind == "http" {
+		found := false
+		for _, kind := range p.caps.Inputs {
+			if kind == "http" {
+				found = true
+			}
+		}
+		if !found {
+			return &playback.Error{Code: playback.Rejected, Message: "HTTP input unsupported"}
+		}
+	}
+	return p.command(ctx, "playback.play_paused", sdk.Input{Location: in.Location, Kind: in.Kind})
+}
 func (p *Proxy) Pause(ctx context.Context) error { return p.command(ctx, "playback.pause", struct{}{}) }
 func (p *Proxy) Resume(ctx context.Context) error {
 	return p.command(ctx, "playback.resume", struct{}{})

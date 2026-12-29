@@ -14,47 +14,94 @@ import (
 	"github.com/dfmpd/dfmpd-sdk/protocol"
 	"github.com/dfmpd/dfmpd-sdk/source"
 	"github.com/dfmpd/dfmpd/internal/connector"
+	"github.com/dfmpd/dfmpd/internal/credentials"
 	"github.com/dfmpd/dfmpd/internal/delivery"
 	"github.com/dfmpd/dfmpd/internal/media"
 	resolver "github.com/dfmpd/dfmpd/internal/source"
 )
 
 type Library struct {
-	sessions   map[string]*slot
-	mu         sync.Mutex
-	all        map[*slot]bool
-	closed     bool
-	selected   string
-	revision   uint64
-	reloadGate chan struct{}
-	lifetime   context.Context
-	cancel     context.CancelFunc
-	loader     Loader
-	relay      *delivery.Relay
-	once       sync.Once
-	closeErr   error
+	sessions         map[string]*slot
+	mu               sync.Mutex
+	all              map[*slot]bool
+	closed           bool
+	selected         string
+	revision         uint64
+	reloadGate       chan struct{}
+	lifetime         context.Context
+	cancel           context.CancelFunc
+	loader           Loader
+	relay            *delivery.Relay
+	once             sync.Once
+	closeErr         error
+	allowUnavailable bool
+	credentials      credentials.Store
 }
 
 func Open(ctx context.Context, options []connector.Options) (*Library, error) {
+	return OpenWithAvailability(ctx, options, false)
+}
+
+// OpenWithAvailability optionally retains failed configured instances as
+// unavailable, so a network/account failure need not take down the daemon.
+// Initial attempts are parallel and bounded; retries remain explicit reloads.
+func OpenWithAvailability(ctx context.Context, options []connector.Options, allowUnavailable bool, stores ...credentials.Store) (*Library, error) {
 	lifetime, cancel := context.WithCancel(context.Background())
 	l := &Library{sessions: map[string]*slot{}, all: map[*slot]bool{}, reloadGate: make(chan struct{}, 1), lifetime: lifetime, cancel: cancel, revision: 1}
+	l.allowUnavailable = allowUnavailable
+	if len(stores) > 0 {
+		l.credentials = stores[0]
+	}
 	if len(options) > 16 {
 		cancel()
 		return nil, errors.New("connector instance limit exceeded")
 	}
+	seen := map[string]bool{}
 	for _, o := range options {
-		if l.sessions[o.InstanceID] != nil {
+		if o.InstanceID == "" || seen[o.InstanceID] {
 			_ = l.Close()
 			return nil, errors.New("duplicate connector instance")
 		}
-		s, e := connector.Open(ctx, o)
-		if e != nil {
-			_ = l.Close()
-			return nil, errors.New("connector initialization failed")
+		seen[o.InstanceID] = true
+	}
+	type opened struct {
+		options connector.Options
+		session *connector.Session
+		err     error
+	}
+	ready := make(chan opened, len(options))
+	for _, o := range options {
+		go func() { s, e := l.openSession(ctx, o); ready <- opened{o, s, e} }()
+	}
+	failed := false
+	for range options {
+		r := <-ready
+		if r.err != nil {
+			failed = true
 		}
-		entry := &slot{session: s, options: copyOptions(o), done: make(chan struct{})}
+		entry := &slot{session: r.session, options: copyOptions(r.options), done: make(chan struct{})}
+		if r.err != nil {
+			entry.errorKind = "unavailable"
+			var e *protocol.Error
+			if errors.As(r.err, &e) {
+				entry.errorKind = string(e.Code)
+			}
+			var credential *credentials.Error
+			if errors.As(r.err, &credential) {
+				entry.errorKind = string(credential.Code)
+			}
+		}
+		o := r.options
 		l.sessions[o.InstanceID] = entry
 		l.all[entry] = true
+	}
+	if ctx.Err() != nil {
+		_ = l.Close()
+		return nil, ctx.Err()
+	}
+	if failed && !allowUnavailable {
+		_ = l.Close()
+		return nil, errors.New("connector initialization failed")
 	}
 	{
 		r, e := delivery.New()
@@ -69,12 +116,14 @@ func Open(ctx context.Context, options []connector.Options) (*Library, error) {
 }
 
 type Instance struct {
-	Selected   bool                           `json:"selected"`
-	Revision   uint64                         `json:"revision"`
-	ID         string                         `json:"id"`
-	Name       string                         `json:"name"`
-	Healthy    bool                           `json:"healthy"`
-	Categories map[string]protocol.Capability `json:"categories"`
+	Error                string                         `json:"error,omitempty"`
+	ConfiguredCategories map[string]int                 `json:"configured_categories,omitempty"`
+	Selected             bool                           `json:"selected"`
+	Revision             uint64                         `json:"revision"`
+	ID                   string                         `json:"id"`
+	Name                 string                         `json:"name"`
+	Healthy              bool                           `json:"healthy"`
+	Categories           map[string]protocol.Capability `json:"categories"`
 }
 
 func (l *Library) Instances() []Instance {
@@ -82,8 +131,21 @@ func (l *Library) Instances() []Instance {
 	defer l.mu.Unlock()
 	out := []Instance{}
 	for id, s := range l.sessions {
-		c := s.session.Capabilities()
-		out = append(out, Instance{ID: id, Name: c.Name, Selected: id == l.selected, Revision: l.revision, Healthy: s.session.Healthy(), Categories: c.Categories})
+		c := protocol.Capabilities{Name: s.options.ExpectedName, Categories: map[string]protocol.Capability{}}
+		healthy := false
+		if s.session != nil {
+			c = s.session.Capabilities()
+			healthy = s.session.Healthy()
+		}
+		kind := s.errorKind
+		if !healthy && kind == "" {
+			kind = "unavailable"
+		}
+		required := map[string]int{}
+		for name, version := range s.options.Required {
+			required[name] = version
+		}
+		out = append(out, Instance{ID: id, Name: c.Name, Selected: id == l.selected, Revision: l.revision, Healthy: healthy, Categories: c.Categories, ConfiguredCategories: required, Error: kind})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -98,6 +160,13 @@ func (l *Library) acquire(ctx context.Context, id string) (*connector.Session, c
 	if entry == nil {
 		l.mu.Unlock()
 		return nil, nil, nil, &protocol.Error{Code: protocol.NotFound, Message: "connector instance not configured"}
+	}
+	if entry.session == nil {
+		l.mu.Unlock()
+		if entry.errorKind == string(credentials.Missing) || entry.errorKind == string(credentials.Locked) || entry.errorKind == string(credentials.Unavailable) || entry.errorKind == string(credentials.Denied) || entry.errorKind == string(credentials.Interaction) || entry.errorKind == string(credentials.Conflict) || entry.errorKind == string(credentials.Invalid) {
+			return nil, nil, nil, &credentials.Error{Code: credentials.Code(entry.errorKind)}
+		}
+		return nil, nil, nil, &protocol.Error{Code: protocol.Unavailable, Message: "configured connector is unavailable; reload explicitly after recovery"}
 	}
 	entry.users.Add(1)
 	l.mu.Unlock()
@@ -187,7 +256,7 @@ func (l *Library) Resolvers() map[string]resolver.Resolver {
 func (l *Library) resolvers(entries map[string]*slot) map[string]resolver.Resolver {
 	out := map[string]resolver.Resolver{}
 	for id, entry := range entries {
-		if entry.session.Capabilities().Categories["source"].Version == source.Version {
+		if entry.hasSource() {
 			out[id] = adapter{l, id}
 		}
 	}

@@ -126,17 +126,17 @@ func testRealFLACQueue(t *testing.T, external bool) {
 		call("queue.add", map[string]any{"identity": media.Identity{SourceID: "local", ItemID: path}}, &page)
 		entries = append(entries, page.Entries[0].EntryID)
 	}
-	check := func(entryID, path string) {
+	check := func(entryID, path string, want playback.State) {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
 		for {
 			var status playback.Status
 			call("playback.status", nil, &status)
-			if status.State == playback.Playing {
+			if status.State == want {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("not playing: %+v", status)
+				t.Fatalf("state=%+v want=%s", status, want)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
@@ -177,25 +177,31 @@ func testRealFLACQueue(t *testing.T, external bool) {
 		}
 	}
 	call("queue.play", map[string]string{"entry_id": entries[0]}, nil)
-	check(entries[0], paths[0])
+	check(entries[0], paths[0], playback.Playing)
 	call("queue.next", nil, nil)
-	check(entries[1], paths[1])
+	check(entries[1], paths[1], playback.Playing)
 	call("queue.previous", nil, nil)
-	check(entries[0], paths[0])
+	check(entries[0], paths[0], playback.Playing)
 	call("playback.pause", nil, nil)
-	if err := ipc.Call(ctx, socket, "queue.next", nil, nil); err == nil {
-		t.Fatal("paused navigation accepted")
-	}
+	call("queue.next", nil, nil)
+	check(entries[1], paths[1], playback.Paused)
+	call("queue.previous", nil, nil)
+	check(entries[0], paths[0], playback.Paused)
 	call("playback.seek", map[string]float64{"seconds": 4}, nil)
 	call("playback.resume", nil, nil)
-	check(entries[0], paths[0])
+	check(entries[0], paths[0], playback.Playing)
 	var resumed playback.Status
 	call("playback.status", nil, &resumed)
 	if resumed.Paused || resumed.Position == nil || *resumed.Position < 3.5 {
 		t.Fatalf("resume/seek: %+v", resumed)
 	}
 	call("playback.stop", nil, nil)
-	if err := ipc.Call(ctx, socket, "queue.previous", nil, nil); err == nil {
-		t.Fatal("stopped navigation accepted")
+	call("queue.next", nil, nil)
+	var stopped playback.Status
+	call("playback.status", nil, &stopped)
+	var page core.QueueResult
+	call("queue.list", nil, &page)
+	if stopped.State != playback.Idle || !stopped.Idle || page.SelectedEntryID != entries[1] {
+		t.Fatal("stopped navigation changed playback or lost selection")
 	}
 }

@@ -11,16 +11,25 @@ import (
 
 	"github.com/dfmpd/dfmpd-sdk/protocol"
 	"github.com/dfmpd/dfmpd/internal/connector"
+	"github.com/dfmpd/dfmpd/internal/credentials"
 	resolver "github.com/dfmpd/dfmpd/internal/source"
 )
 
 type slot struct {
-	session  *connector.Session
-	options  connector.Options
-	users    sync.WaitGroup
-	once     sync.Once
-	done     chan struct{}
-	closeErr error
+	errorKind string
+	session   *connector.Session
+	options   connector.Options
+	users     sync.WaitGroup
+	once      sync.Once
+	done      chan struct{}
+	closeErr  error
+}
+
+func (s *slot) hasSource() bool {
+	if s.session != nil {
+		return s.session.Capabilities().Categories["source"].Version == 1
+	}
+	return s.options.Required["source"] == 1
 }
 
 // Loader rereads only the daemon's trusted startup configuration. Public IPC
@@ -40,6 +49,11 @@ type ReloadResult struct {
 }
 
 func copyOptions(o connector.Options) connector.Options {
+	refs := map[string]string{}
+	for k, v := range o.SecretRefs {
+		refs[k] = v
+	}
+	o.SecretRefs = refs
 	o.Args = append([]string{}, o.Args...)
 	if len(o.Settings) == 0 {
 		o.Settings = json.RawMessage(`{}`)
@@ -67,12 +81,12 @@ func (l *Library) chooseDefaultLocked(preferred string) {
 		l.selected = preferred
 		return
 	}
-	if entry := l.sessions[l.selected]; entry != nil && entry.session.Capabilities().Categories["source"].Version == 1 {
+	if entry := l.sessions[l.selected]; entry != nil && entry.hasSource() {
 		return
 	}
 	ids := []string{}
 	for id, entry := range l.sessions {
-		if entry.session.Capabilities().Categories["source"].Version == 1 {
+		if entry.hasSource() {
 			ids = append(ids, id)
 		}
 	}
@@ -89,10 +103,10 @@ func (l *Library) Select(id string) error {
 		return errors.New("library closed")
 	}
 	entry := l.sessions[id]
-	if entry == nil || entry.session.Capabilities().Categories["source"].Version != 1 {
+	if entry == nil || !entry.hasSource() {
 		return &protocol.Error{Code: protocol.NotFound, Message: "source instance not configured"}
 	}
-	if !entry.session.Healthy() {
+	if !l.allowUnavailable && (entry.session == nil || !entry.session.Healthy()) {
 		return &protocol.Error{Code: protocol.Unavailable, Message: "source instance unavailable"}
 	}
 	if l.selected != id {
@@ -105,7 +119,9 @@ func (l *Library) retire(entry *slot) {
 	entry.once.Do(func() {
 		go func() {
 			entry.users.Wait()
-			entry.closeErr = entry.session.Close()
+			if entry.session != nil {
+				entry.closeErr = entry.session.Close()
+			}
 			close(entry.done)
 			l.mu.Lock()
 			delete(l.all, entry)
@@ -165,7 +181,7 @@ func (l *Library) Reload(ctx context.Context, options []connector.Options, selec
 		}
 		seen[o.InstanceID] = true
 		old := previous[o.InstanceID]
-		if old != nil && reflect.DeepEqual(old.options, o) && old.session.Healthy() {
+		if old != nil && old.session != nil && reflect.DeepEqual(old.options, o) && old.session.Healthy() && len(o.SecretRefs) == 0 {
 			desired[o.InstanceID] = old
 			continue
 		}
@@ -188,7 +204,7 @@ func (l *Library) Reload(ctx context.Context, options []connector.Options, selec
 	ready := make(chan opened, len(newOptions))
 	for _, o := range newOptions {
 		go func() {
-			s, e := connector.Open(ctx, o)
+			s, e := l.openSession(ctx, o)
 			if e != nil {
 				ready <- opened{err: e}
 				return
@@ -200,7 +216,18 @@ func (l *Library) Reload(ctx context.Context, options []connector.Options, selec
 	for range newOptions {
 		r := <-ready
 		if r.err != nil {
-			err = errors.New("replacement connector initialization failed")
+			// Preserve safe credential kinds without exposing backend diagnostics.
+			// A sibling canceled after the first failure must not replace it.
+			if err == nil {
+				var credential *credentials.Error
+				if errors.As(r.err, &credential) {
+					err = credential
+				} else if ctx.Err() != nil {
+					err = ctx.Err()
+				} else {
+					err = errors.New("replacement connector initialization failed")
+				}
+			}
 			cancel()
 		} else {
 			staged = append(staged, r.entry)
@@ -230,7 +257,14 @@ func (l *Library) Reload(ctx context.Context, options []connector.Options, selec
 			return result, errors.New("default source is not an active Source instance")
 		}
 	}
-	changed := append(append([]string{}, result.Replaced...), result.Removed...)
+	changed := append([]string{}, result.Removed...)
+	for _, id := range result.Replaced {
+		// Reopening a dead session with identical trusted configuration keeps
+		// its identity namespace. Changed settings remain reference-protected.
+		if !reflect.DeepEqual(previous[id].options, desired[id].options) {
+			changed = append(changed, id)
+		}
+	}
 	install := func() error {
 		l.mu.Lock()
 		defer l.mu.Unlock()

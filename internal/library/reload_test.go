@@ -20,9 +20,11 @@ func TestReloadHelper(t *testing.T) {
 	}
 	e := protocol.Serve(context.Background(), os.Stdin, os.Stdout, "reload-fixture", func(ctx context.Context, settings json.RawMessage) (*protocol.Backend, error) {
 		var p struct {
-			Fail bool `json:"fail"`
+			Fail          bool   `json:"fail"`
+			RequireSecret bool   `json:"require_secret"`
+			Password      string `json:"password"`
 		}
-		if json.Unmarshal(settings, &p) != nil || p.Fail {
+		if json.Unmarshal(settings, &p) != nil || p.Fail || p.RequireSecret && p.Password != "fixture-secret" {
 			return nil, errors.New("initialization refused")
 		}
 		return &protocol.Backend{Categories: map[string]protocol.Capability{"source": {Version: 1, Operations: []string{"search"}}}, Handlers: map[string]protocol.Handler{"source.search": func(context.Context, json.RawMessage) (any, error) { return struct{}{}, nil }}}, nil
@@ -86,6 +88,67 @@ func TestReloadAtomicityAndSelection(t *testing.T) {
 	}
 	if e = l.Select("missing"); e == nil {
 		t.Fatal("accepted missing source")
+	}
+}
+
+func TestUnavailableStartupKeepsConfiguredSourceAndExplicitRecovery(t *testing.T) {
+	broken := fixture(t, "offline", `{"fail":true}`)
+	good := fixture(t, "home", `{}`)
+	l, e := OpenWithAvailability(t.Context(), []connector.Options{broken, good}, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	instances := l.Instances()
+	if len(instances) != 2 || !instances[0].Healthy || instances[1].Healthy || instances[1].Error == "" || len(instances[1].Categories) != 0 {
+		t.Fatal("unavailable instance hidden or advertised as healthy", instances)
+	}
+	if _, ok := l.Resolvers()["offline"]; !ok {
+		t.Fatal("configured identity namespace lost")
+	}
+	if e := l.Select("offline"); e != nil {
+		t.Fatal("cannot select configured unavailable source", e)
+	}
+	if _, _, _, e := l.acquire(t.Context(), "offline"); e == nil {
+		t.Fatal("unavailable session acquired")
+	}
+	apply := func(_ context.Context, _ map[string]resolver.Resolver, _ []string, install func() error) error {
+		return install()
+	}
+	if _, e := l.Reload(t.Context(), []connector.Options{fixture(t, "offline", `{}`), good}, "offline", apply); e != nil {
+		t.Fatal("explicit recovery failed", e)
+	}
+	for _, instance := range l.Instances() {
+		if !instance.Healthy {
+			t.Fatal("recovered instance not healthy")
+		}
+	}
+}
+
+func TestIdenticalSessionRecoveryDoesNotInvalidateReferences(t *testing.T) {
+	options := fixture(t, "home", `{}`)
+	l, e := Open(t.Context(), []connector.Options{options})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	old := l.sessions["home"].session
+	if e := old.Close(); e != nil {
+		t.Fatal(e)
+	}
+	called := false
+	apply := func(_ context.Context, _ map[string]resolver.Resolver, protected []string, install func() error) error {
+		called = true
+		if len(protected) != 0 {
+			t.Fatal("identical session recovery blocked queue references", protected)
+		}
+		return install()
+	}
+	if _, e := l.Reload(t.Context(), []connector.Options{options}, "home", apply); e != nil {
+		t.Fatal(e)
+	}
+	if !called || l.sessions["home"].session == old || !l.sessions["home"].session.Healthy() {
+		t.Fatal("dead session not replaced")
 	}
 }
 

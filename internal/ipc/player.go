@@ -15,6 +15,7 @@ import (
 	"github.com/dfmpd/dfmpd-sdk/source"
 	"github.com/dfmpd/dfmpd/internal/core"
 	"github.com/dfmpd/dfmpd/internal/library"
+	coremedia "github.com/dfmpd/dfmpd/internal/media"
 )
 
 func handleLibrary(ctx context.Context, c *core.Core, l *library.Library, frame []byte) *response {
@@ -45,7 +46,7 @@ func handleLibrary(ctx context.Context, c *core.Core, l *library.Library, frame 
 }
 func dispatchLibrary(ctx context.Context, c *core.Core, l *library.Library, method string, params json.RawMessage) (any, bool, error) {
 	timeout := 10 * time.Second
-	if method == "daemon.reload" {
+	if method == "daemon.reload" || method == "queue.add_collection" {
 		timeout = 30 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -67,6 +68,64 @@ func dispatchLibrary(ctx context.Context, c *core.Core, l *library.Library, meth
 		return media.Reference{InstanceID: s.Current.Identity.SourceID, Kind: "track", ID: s.Current.Identity.ItemID}, nil
 	}
 	switch method {
+	case "source.import", "queue.import_uri":
+		if l == nil {
+			return nil, true, &protocol.Error{Code: protocol.Unavailable, Message: "library unavailable"}
+		}
+		var p struct {
+			InstanceID       string  `json:"instance_id"`
+			URI              string  `json:"uri"`
+			ExpectedRevision *uint64 `json:"expected_revision"`
+		}
+		if !parameters(params, &p, "instance_id", "uri", "expected_revision") || p.URI == "" || len(p.URI) > 4096 {
+			return invalid()
+		}
+		revision := c.SourceRevision()
+		item, e := l.Import(ctx, source.ImportQuery{InstanceID: p.InstanceID, URI: p.URI})
+		if e != nil {
+			return nil, true, e
+		}
+		if method == "source.import" {
+			return item, true, nil
+		}
+		v, e := c.Queue(ctx, core.Command{Operation: core.QueueAdd, Identity: coremedia.Identity{SourceID: item.Reference.InstanceID, ItemID: item.Reference.ID}, ExpectedRevision: p.ExpectedRevision, SourceRevision: &revision})
+		return v, true, e
+	case "source.children":
+		if l == nil {
+			return nil, true, &protocol.Error{Code: protocol.Unavailable, Message: "library unavailable"}
+		}
+		type publicBrowse source.BrowseQuery
+		q := publicBrowse{Limit: 20}
+		if !parameters(params, &q, "instance_id", "collection", "parent", "offset", "limit") {
+			return invalid()
+		}
+		if q.InstanceID == "" {
+			q.InstanceID = l.Default()
+		}
+		validated := source.BrowseQuery(q)
+		if validated.Validate() != nil {
+			return invalid()
+		}
+		v, e := l.Browse(ctx, validated)
+		return v, true, e
+	case "queue.add_collection":
+		if l == nil {
+			return nil, true, &protocol.Error{Code: protocol.Unavailable, Message: "library unavailable"}
+		}
+		var p struct {
+			Subject          media.Reference `json:"subject"`
+			ExpectedRevision *uint64         `json:"expected_revision"`
+		}
+		if !parameters(params, &p, "subject", "expected_revision") || p.Subject.Validate() != nil || p.Subject.Kind != "album" && p.Subject.Kind != "playlist" {
+			return invalid()
+		}
+		revision := c.SourceRevision()
+		identities, e := l.Collection(ctx, p.Subject, core.MaxQueueEntries)
+		if e != nil {
+			return nil, true, e
+		}
+		v, e := c.Queue(ctx, core.Command{Operation: core.QueueAddMany, Identities: identities, ExpectedRevision: p.ExpectedRevision, SourceRevision: &revision})
+		return v, true, e
 	case "daemon.reload":
 		if !parameters(params, &struct{}{}) {
 			return invalid()

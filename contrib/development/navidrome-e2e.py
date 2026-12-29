@@ -66,6 +66,7 @@ def main():
     parser.add_argument('--inside-bus', action='store_true')
     parser.add_argument('--audio', action='store_true')
     parser.add_argument('--race', action='store_true')
+    parser.add_argument('--managed-player', action='store_true')
     args = parser.parse_args()
     if not args.inside_bus:
         command = ['dbus-run-session', '--', sys.executable, str(Path(__file__).resolve()), '--inside-bus']
@@ -73,6 +74,8 @@ def main():
             command.append('--audio')
         if args.race:
             command.append('--race')
+        if args.managed_player:
+            command.append('--managed-player')
         return subprocess.call(command)
     stage = 'initialization'
     processes = []
@@ -84,7 +87,7 @@ def main():
             binary.mkdir()
             env = dict(os.environ, GOWORK='off')
             if args.race:
-                env['GORACE'] = 'halt_on_error=1'
+                env['GORACE'] = 'halt_on_error=1 atexit_sleep_ms=0'
             stage = 'build'
             for repo, commands in [('Core', ['dfmpd', 'dfmpc', 'dfmpd-configlang-toml']), ('MPV', ['dfmpd-playback-mpv']), ('Navidrome', ['dfmpd-navidrome']), ('MPRIS', ['dfmpd-mpris'])]:
                 for command in commands:
@@ -109,8 +112,11 @@ def main():
             write(private, ''.join(key + '=' + json.dumps(value) + '\n' for key, value in settings.items()))
             for instance in ['home', 'second']:
                 registration += '[instances.' + instance + ']\nimplementation="library"\nconfig=' + json.dumps(str(private)) + '\n'
+            if args.managed_player:
+                registration += '[implementations.mpris]\nkind="player"\nexecutable=' + json.dumps(str(binary / 'dfmpd-mpris')) + '\nexpected_name="dfmpd-mpris"\n[instances.desktop]\nimplementation="mpris"\n'
+            player_config = 'players=["desktop"]\n' if args.managed_player else ''
             write(directory / 'plugins.toml', registration)
-            write(directory / 'dfmpd.toml', 'connectors=["home","second"]\n[playback]\ninstance="output"\n')
+            write(directory / 'dfmpd.toml', player_config + 'connectors=["home","second"]\n[playback]\ninstance="output"\n')
             boot = directory / 'boot.toml'
             write(boot, 'version=1\n[configlang]\nexecutable=' + json.dumps(str(binary / 'dfmpd-configlang-toml')) + '\n[files]\nplugins="plugins.toml"\ndaemon="dfmpd.toml"\n')
             log = open(directory / 'daemon.log', 'wb')
@@ -140,7 +146,7 @@ def main():
             daemon_pid = daemon.pid
             registration += '[instances.personal]\nimplementation="library"\nconfig=' + json.dumps(str(private)) + '\n'
             (directory / 'plugins.toml').write_text(registration)
-            (directory / 'dfmpd.toml').write_text('connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
+            (directory / 'dfmpd.toml').write_text(player_config + 'connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
             reloaded = cli('reload')
             if reloaded['added'] != ['personal']:
                 raise RuntimeError('live connector addition failed')
@@ -184,11 +190,11 @@ def main():
             cli('queue', 'add', 'home', track)
             cli('queue', 'add', 'second', track)
             stage = 'referenced account removal protection'
-            (directory / 'dfmpd.toml').write_text('connectors=["second","personal"]\n[playback]\ninstance="output"\n')
+            (directory / 'dfmpd.toml').write_text(player_config + 'connectors=["second","personal"]\n[playback]\ninstance="output"\n')
             rejected = subprocess.run([str(binary / 'dfmpc'), '--json', 'reload'], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=35)
             if rejected.returncode == 0 or {v['id'] for v in cli('instances')} != {'home', 'second', 'personal'}:
                 raise RuntimeError('referenced account was removed')
-            (directory / 'dfmpd.toml').write_text('connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
+            (directory / 'dfmpd.toml').write_text(player_config + 'connectors=["home","second","personal"]\n[playback]\ninstance="output"\n')
             print('PASS: queue references prevent account replacement/removal', flush=True)
             queue = cli('queue', 'list', '--limit', '2')
             if queue['total'] != 3 or queue['next_offset'] != 2:
@@ -267,9 +273,90 @@ def main():
             cli('previous')
             playing()
             print('PASS: volume/pause/resume/seek/next/previous', flush=True)
+            def paused_navigation():
+                deadline = time.monotonic() + 10
+                while True:
+                    state = cli('state')
+                    if state['state'] == 'playing':
+                        raise RuntimeError('paused navigation resumed playback')
+                    if state['state'] == 'paused':
+                        return state
+                    if state['state'] != 'loading' or time.monotonic() > deadline:
+                        raise RuntimeError('paused navigation did not settle')
+                    time.sleep(.05)
+
+            stage = 'paused Next navigation'
+            first = cli('state')['current']['entry_id']
+            cli('pause')
+            cli('next')
+            paused_navigation()
+            stage = 'paused Previous navigation'
+            cli('previous')
+            if paused_navigation()['current']['entry_id'] != first:
+                raise RuntimeError('paused Previous lost history')
+            stage = 'stopped Next/Previous selection'
+            cli('stop')
+            cli('next')
+            if cli('state')['state'] != 'idle' or cli('state')['session_active']:
+                raise RuntimeError('stopped navigation started playback')
+            cli('previous')
+            cli('play')
+            playing()
+            stage = 'shuffle history'
+            cli('shuffle', 'on')
+            cli('next')
+            playing()
+            cli('previous')
+            if playing()['current']['entry_id'] != first:
+                raise RuntimeError('shuffle Previous ignored actual history')
+            cli('shuffle', 'off')
+            cli('repeat', 'track')
+            modes = cli('queue', 'modes')
+            if modes['repeat'] != 'track' or modes['shuffle']:
+                raise RuntimeError('queue modes not retained')
+            cli('repeat', 'off')
+            print('PASS: paused/stopped navigation, shuffle history and repeat mode', flush=True)
+            stage = 'Source process crash and explicit recovery'
+            cli('pause')
+            before_ids = [v['entry_id'] for v in cli('queue', 'list')['entries']]
+            children = set()
+            for task in Path('/proc', str(daemon.pid), 'task').iterdir():
+                try:
+                    children.update((task / 'children').read_text().split())
+                except FileNotFoundError:
+                    pass
+            victims = []
+            for child in children:
+                try:
+                    if Path('/proc', child, 'exe').resolve() == binary / 'dfmpd-navidrome':
+                        victims.append(int(child))
+                except FileNotFoundError:
+                    pass
+            if len(victims) != 3:
+                raise RuntimeError('could not identify only owned Source processes')
+            for pid in victims:
+                os.kill(pid, signal.SIGKILL)
+            deadline = time.monotonic() + 10
+            while any(v['healthy'] for v in cli('instances')):
+                if time.monotonic() > deadline:
+                    raise RuntimeError('Source crash not observed')
+                time.sleep(.05)
+            if daemon.poll() is not None or [v['entry_id'] for v in cli('queue', 'list')['entries']] != before_ids:
+                raise RuntimeError('Source crash lost daemon or queue')
+            cli('reload')
+            if not all(v['healthy'] for v in cli('instances')) or [v['entry_id'] for v in cli('queue', 'list')['entries']] != before_ids:
+                raise RuntimeError('Source reload changed queue or failed recovery')
+            cli('resume')
+            playing()
+            print('PASS: killed Source processes retain daemon/Queue; explicit reload recovers', flush=True)
             stage = 'MPRIS'
-            mpris = subprocess.Popen([str(binary / 'dfmpd-mpris')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            processes.append(mpris)
+            mpris = None
+            if args.managed_player:
+                if cli('players') != [{'instance_id': 'desktop', 'state': 'running'}]:
+                    raise RuntimeError('daemon-managed Player not started')
+            else:
+                mpris = subprocess.Popen([str(binary / 'dfmpd-mpris')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                processes.append(mpris)
 
             def playerctl(*command, check=True):
                 r = subprocess.run(['playerctl', '-p', 'dfmpd', *command], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
@@ -282,11 +369,32 @@ def main():
                 r = playerctl('status', check=False)
                 if r.returncode == 0 and r.stdout.strip() == b'Playing':
                     break
-                if mpris.poll() is not None:
+                if mpris is not None and mpris.poll() is not None:
                     raise RuntimeError('MPRIS exited')
                 time.sleep(.1)
             else:
                 raise RuntimeError('MPRIS not available')
+            playerctl('loop', 'Playlist')
+            playerctl('shuffle', 'On')
+            deadline = time.monotonic() + 5
+            while True:
+                modes = cli('queue', 'modes')
+                if modes['repeat'] == 'queue' and modes['shuffle']:
+                    break
+                if time.monotonic() > deadline:
+                    raise RuntimeError('MPRIS loop/shuffle not applied')
+                time.sleep(.05)
+            playerctl('loop', 'None')
+            playerctl('shuffle', 'Off')
+            if args.managed_player:
+                cli('player', 'restart', 'desktop')
+                deadline = time.monotonic() + 10
+                while playerctl('status', check=False).stdout.strip() != b'Playing':
+                    if time.monotonic() > deadline:
+                        raise RuntimeError('explicit Player restart failed')
+                    time.sleep(.05)
+                playing()
+            print('PASS: MPRIS loop/shuffle and explicit managed Player restart', flush=True)
             playerctl('pause')
             deadline = time.monotonic() + 5
             while cli('state')['state'] != 'paused':
@@ -351,6 +459,29 @@ def main():
                     raise RuntimeError('natural end did not advance queue')
                 print('PASS: natural end advances queue once', flush=True)
             stage = 'shutdown'
+            stage = 'hierarchy and collection playback'
+            albums = cli('albums', 'home', '--limit', '1')
+            cli('artists', 'home', '--limit', '1')
+            playlists = cli('playlists', 'home', '--limit', '1')
+            if not albums['items']:
+                raise RuntimeError('live library has no browsable album')
+            album = albums['items'][0]['reference']
+            tracks = cli('browse', 'home', '--parent-kind', 'album', '--parent', album['id'], '--limit', '2')
+            if not tracks['items'] or any(item['reference']['kind'] != 'track' for item in tracks['items']):
+                raise RuntimeError('album children missing')
+            cli('play', 'album', 'home', album['id'])
+            playing()
+            if playlists['items']:
+                cli('browse', 'home', '--parent-kind', 'playlist', '--parent', playlists['items'][0]['reference']['id'], '--limit', '2')
+            print('PASS: live artists/albums/playlists, album children and collection playback', flush=True)
+            stage = 'shutdown'
+            current = cli('state')['current']['identity']
+            cli('queue', 'clear')
+            if cli('queue', 'list')['total'] != 0 or cli('state')['current']['identity'] != current:
+                raise RuntimeError('queue clear lost current playback')
+            cli('stop')
+            cli('play')
+            playing()
             cli('stop')
             daemon.send_signal(signal.SIGTERM)
             if daemon.wait(timeout=15) != 0 or socket.exists():

@@ -35,6 +35,45 @@ func (s *Session) Search(ctx context.Context, q source.Query) (source.Page, erro
 	}
 	return p, nil
 }
+
+func (s *Session) Browse(ctx context.Context, q source.BrowseQuery) (source.Page, error) {
+	if q.Validate() != nil || q.InstanceID != s.instanceID {
+		return source.Page{}, &protocol.Error{Code: protocol.InvalidInput, Message: "invalid browse instance"}
+	}
+	if !s.caps.Supports("source.children") {
+		return source.Page{}, &protocol.Error{Code: protocol.Unsupported, Message: "hierarchical browse unsupported"}
+	}
+	var page source.Page
+	if e := s.Call(ctx, "source.children", q, &page); e != nil {
+		return page, e
+	}
+	if page.Offset != q.Offset || len(page.Items) > q.Limit || page.NextOffset != nil && *page.NextOffset <= q.Offset {
+		return source.Page{}, errors.New("invalid browse pagination")
+	}
+	for _, item := range page.Items {
+		if item.Reference.InstanceID != s.instanceID {
+			return source.Page{}, errors.New("browse instance mismatch")
+		}
+	}
+	return page, nil
+}
+
+func (s *Session) Import(ctx context.Context, q source.ImportQuery) (source.Item, error) {
+	if q.InstanceID != s.instanceID {
+		return source.Item{}, &protocol.Error{Code: protocol.InvalidInput, Message: "invalid import instance"}
+	}
+	if !s.caps.Supports("source.import") {
+		return source.Item{}, &protocol.Error{Code: protocol.Unsupported, Message: "URI import unsupported"}
+	}
+	var item source.Item
+	if e := s.Call(ctx, "source.import", q, &item); e != nil {
+		return item, e
+	}
+	if item.Reference.InstanceID != q.InstanceID || item.Reference.Kind != "track" || item.Metadata.Subject != item.Reference {
+		return source.Item{}, errors.New("import reference mismatch")
+	}
+	return item, nil
+}
 func (s *Session) Resolve(ctx context.Context, ref media.Reference) (source.Descriptor, error) {
 	if e := s.checkReference(ref, "source", source.Version); e != nil {
 		return source.Descriptor{}, e

@@ -89,6 +89,52 @@ queue; no restart/fallback/retry is automatic.
 
 ## Overrides and path resolution
 
+### Queue state
+
+`[queue] persist = true` enables private queue persistence; `state_file` optionally
+selects a path relative to the daemon configuration file. Otherwise the default
+is `$XDG_STATE_HOME/dfmpd/queue.json`, falling back to `$HOME/.local/state/dfmpd/queue.json`.
+Nonempty XDG_STATE_HOME must be absolute. Existing configurations default to
+memory-only. Changing this setting requires restart. See queue.md for durability,
+ownership, stopped restoration and error semantics.
+
+### Daemon-managed Players
+
+An independent public-IPC client can be launched and reaped by the daemon:
+
+```toml
+# plugins.toml
+[implementations.mpris]
+kind = "player"
+executable = "/absolute/bin/dfmpd-mpris"
+expected_name = "dfmpd-mpris"
+[instances.desktop]
+implementation = "mpris"
+args = []
+```
+
+```toml
+# dfmpd.toml, at top level before [playback]
+players = ["desktop"]
+```
+
+At most eight Players activate. Private instance settings are not supported for
+Players; arguments are literal and must not contain secrets. The host passes
+`DFMPD_SOCKET` with its actual socket path. The Player uses public client IPC,
+not backend initialization RPC; expected_name is registration metadata, not an
+authenticated handshake. `running` only confirms process creation. stdout and
+stderr are discarded to avoid forwarding uncontrolled diagnostics.
+
+`dfmpc players` / `player.instances {}` expose instance ID and process state:
+running/exited/start_failed/stopped. Startup failure or crash does not stop
+playback. There is no automatic restart. Registration changes currently require
+daemon restart; connector-only reload remains available. Shutdown terminates
+owned process groups with bounded TERM/KILL cleanup alongside backend cleanup.
+
+For Core-managed MPRIS, disable the separate dfmpd-mpris.service to avoid duplicate
+publishers. Its bus name still exists only during an active playback session;
+keeping the helper alive does not keep an idle MPRIS name registered.
+
 - `-playback-instance NAME` selects that instance's complete definition.
 - `-playback-plugin ./candidate` replaces only its executable, retaining expected
   implementation identity and arguments.
@@ -171,3 +217,17 @@ Reload has a 30-second request bound (client 35 seconds); its response may be lo
 after application. It is never automatically retried. Query instances afterward
 to inspect the current state. Other request bounds remain unchanged. Reload does
 not write configuration files or return private settings.
+
+## Credential references and availability
+
+See [credentials.md](credentials.md) for `[instances.ID.credentials]`, Linux
+Secret Service and safe CLI setup. Only the daemon resolves these references.
+`allow_unavailable_connectors=true` retains unavailable configured accounts at
+startup; it does not retry or choose another account. Use explicit `dfmpc reload`
+after correcting configuration/unlocking the keyring. Existing configs remain
+strict by default. Changes to this policy or queue state path require restart.
+
+`[queue] persist=true` enables private identity-only state in
+`$XDG_STATE_HOME/dfmpd/queue.json` (HOME fallback). `state_file` optionally selects
+another private file relative to the daemon config. Restore is always stopped;
+see [queue.md](queue.md) for saved_revision, pending and failure semantics.

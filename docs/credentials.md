@@ -81,3 +81,9 @@ those separately after verifying the account, according to your retention policy
 
 Tests use a private D-Bus fixture and fake setup helper, not personal keyring data.
 Real desktop unlock/login acceptance remains a manual test.
+
+Native opt-in test: `DFMPD_TEST_OS_KEYRING=1 go test ./internal/keyring -run TestNativeSecretServiceRoundTrip -v`.
+It uses a random test-only reference and nonpersonal fixture value, refuses an
+unexpected collision and deletes the item. Existing personal credentials are
+never read. It passed against the real Secret Service on this host; real desktop
+unlock/relogin remains manual. Locked/missing/interaction cases use private fixtures.

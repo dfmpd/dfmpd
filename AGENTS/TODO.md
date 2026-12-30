@@ -536,7 +536,7 @@ part of this repository. Metadata/Artwork foundations precede Navidrome Source.
 - [ ] Cross-provider adoption policy and daemon-wide shared artwork cache.
 - [x] Initialize the independent Navidrome connector with Metadata/Artwork and verify real-server compatibility through the host session (explicit opt-in live test).
 - [x] Extend Navidrome with Source/Lyrics and expose active instances/current information through daemon and CLI.
-- [ ] Publish the new SDK when authorized; remove the temporary `../SDK` replace and verify Core without adjacent checkouts.
+- [x] Publish the new SDK when authorized; remove the temporary `../SDK` replace and verify Core without adjacent checkouts. (SDK公開済み。利用側の依存固定・独立検証も完了。)
 
 - [x] Add optional Playback v1 HTTP/volume/duration/end-reason capabilities while preserving legacy methods.
 - [x] Resolve outside the Core worker with intent-token validation, retire private relay routes on replacement/stop and retain uncertain outcomes.
@@ -663,3 +663,10 @@ follow-up additions are recorded as focused local commits; push/publication is n
 - [x] Bare `queue` lists entries; empty queues have actionable messages; destructive targets remain explicit.
 - [x] Offline localized subcommand help and `help COMMAND [SUBCOMMAND]`, before socket/secret/plugin activity.
 - [x] Tests cover prior selection, explicit IDs, empty/conflicting queues, interruption/no retry, output modes and help without a daemon.
+
+## 公開SDK依存と文書再編（2026-12-30）
+
+- [x] SDK `v0.0.0-20261230133754-df96cfdf902a` の公開を確認。利用側6モジュールからローカルreplaceを除去。
+- [x] 隣接SDKなしの各利用側一時コピーでtest・race・vet・buildを確認。
+- [x] 利用側の依存固定と人向け文書の再編を完了。
+- 人向け文書はWebsiteで目的別に再編。厳密な型・通信契約と過去の検証記録は各リポジトリへ残す。

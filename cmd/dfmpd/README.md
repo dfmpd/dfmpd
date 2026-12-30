@@ -2,9 +2,11 @@
 
 # DFMPD daemon (M2–M3)
 
+> 文書再編中: 初期マイルストーンの記述と後続の追記を含む。現行手順はWebsiteのガイド、詳細契約は本書の参照先を確認する。旧説明との確認済み差分はWebsiteの文書監査へ記録している。
+
 `dfmpd` is a foreground daemon with one shared Playback Adapter. It neither
-forks into the background nor installs/manages a service. Future systemd user
-service integration is separate work. M3 adds the independent `dfmpc` client,
+forks into the background nor installs/manages a service. systemd user
+service integration is provided separately in contrib/systemd and the installer helper. M3 adds the independent `dfmpc` client,
 a Core-owned queue and a Local Source Resolver. External Playback is selected by
 configuration with optional CLI overrides; see
 [its documentation](../../docs/playback-plugin.md). Generic plugin management remains deferred. Player subscriptions and configured composite connectors are implemented; see [Player API](../../docs/player-api.md).

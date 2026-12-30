@@ -32,17 +32,15 @@ trigger finite TERM/KILL/reap. Group signaling finishes before reaping the group
 leader to avoid PGID reuse. Linux-only guarantees and existing SIGKILL/escaped
 descendant/kernel-stall limits still apply. Other OSes reject startup.
 
-The SDK additions have not been published. Core temporarily uses
-`replace github.com/dfmpd/dfmpd-sdk => ../SDK` for development. GOWORK=off checks
-therefore use this sibling checkout, not a newly published version. Before
-independent distribution, publish the SDK with authorization, pin its resolved
-version, remove replace, and test a Core copy with no SDK checkout. Do not claim
-that independent-clone acceptance has already passed for this development state.
+Core pins the published SDK `v0.0.0-20261230133754-df96cfdf902a` without a local replace.
+Normal/race/vet/build checks passed in a temporary Core copy with no sibling SDK.
+The contracts remain experimental; publication is not a stable API promise.
 
 `internal/library` routes discovery/information outside the playback worker.
 Queue resolution prepares an intent token, resolves asynchronously relative to
 Core controls, and commits only if still current. Source metadata supplies the
-current observation; cross-provider matching/adoption policy remains future work.
+current observation. Explicit configured original-file Metadata inspectors can
+supplement missing fields; general cross-provider matching remains future work.
 HTTP delivery uses a generic loopback relay: system CA TLS verification, no
 redirects, private opaque tokens, HEAD/Range forwarding and no upstream URL in
 public state or mpv arguments. Successful replacement/stop retires old routes;

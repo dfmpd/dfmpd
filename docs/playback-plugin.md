@@ -161,5 +161,5 @@ public state/queues never carry those locations. Engine stderr is suppressed.
 
 Configured external Source/Lyrics and Player event APIs now exist; older deferred
 scope statements above describe the earlier milestone. See connector.md and
-player-api.md. The new SDK features are locally replaced during development and
-require publication/pinning before standalone-clone acceptance can be restored.
+player-api.md. The SDK features are available in pinned published revision `v0.0.0-20261230133754-df96cfdf902a`.
+The consumer modules no longer use sibling replacements.

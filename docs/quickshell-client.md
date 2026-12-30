@@ -146,7 +146,7 @@ document_idを後続要求でも使い、異なる文書のチャンクを結合
 cueのbyte_start/byte_endはUTF-8の両端を含むバイト位置でありQML文字列添字ではない。
 文字列を正規化してから元のoffsetを当てない。offset_ms正値は早く表示する。
 未知の将来レイヤーはクラッシュせず未対応扱いとし、原文を破壊しない。
-Chapters公開APIは未実装。
+Chaptersは末尾の追加契約を参照。
 
 ## 設定、Player管理、エラー、翻訳
 
@@ -154,7 +154,7 @@ Chapters公開APIは未実装。
   現状、Playback/Player登録変更はDaemon再起動が必要。
 - player.instancesはCore管理のPlayerプロセスのinstance_idとstateを返す。
   runningはOSプロセス作成の確認であり、MPRIS/外部連携の成功保証ではない。
-- 秘密値の参照/更新API、GUI設定保存APIはまだない。設定ファイルの直接書き換えを
+- 秘密値の読み出しAPIと汎用GUI設定保存APIはない。資格情報更新はcredentials API、新規アカウント登録はsetup APIを使う。設定ファイルの直接書き換えを
   UIの暫定管理APIとして実装しない。
 - JSON-RPC error.codeとerror.data.kindを扱い、メッセージ文字列の比較で分岐しない。
   unsupported/not_found/unauthorized/unavailable/timed_out/canceledとQueue固有エラーを区別する。

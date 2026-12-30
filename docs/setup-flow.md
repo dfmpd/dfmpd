@@ -3,8 +3,7 @@
 `dfmpc setup` provides an interactive wizard. `dfmpc setup add` accepts public
 fields inline; both use the same daemon API and plugin-declared form. The CLI
 connects to the existing daemon and does not start/restart it or run a separate
-configuration writer. This is a local development contract, not a published SDK
-release. Linux is the first supported platform.
+configuration writer. The SDK contract is experimental and published in `v0.0.0-20261230133754-df96cfdf902a`. Linux is the first supported platform.
 
 ## Register an account without editing files
 
@@ -75,7 +74,7 @@ fallback and no automatic unlock prompt from the daemon.
 Source changes do not modify the installed service automatically. Rebuild/install
 all four changed executables and restart the daemon once, at an appropriate idle
 moment. Subsequent account registrations apply live without restarting Playback.
-For the Foundation development layout (local SDK checkout still required):
+For the Foundation source layout (no sibling SDK checkout required):
 
 ```sh
 (cd Core && GOWORK=off go build -o "$HOME/.local/bin/dfmpd" ./cmd/dfmpd)

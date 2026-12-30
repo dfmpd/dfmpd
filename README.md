@@ -27,7 +27,7 @@ Linux向けのNavidromeクライアントを実装中。独立Source/Metadata/Ar
 - [進捗と制約](AGENTS/TODO.md)
 - [Linux常用化の仕様・受け入れ計画](docs/daily-use.md)
 
-新SDK公開前の開発版では、隣接するSDKチェックアウトへのreplaceを使用する。
+SDKは公開版 `v0.0.0-20261230133754-df96cfdf902a` に固定し、ローカルreplaceを使わない。
 音源・認証情報・設定値はGitに含めない。詳細は各仕様を参照。
 
 Connector accounts can be added with `dfmpc reload` and selected with

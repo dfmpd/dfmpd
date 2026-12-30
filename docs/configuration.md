@@ -178,8 +178,7 @@ Source service names and provider-specific settings never enter Core algorithms.
 
 GUI configuration persistence, generic installation/discovery, multiple Playback
 outputs and inheritance remain deferred.
-New SDK APIs are not published: Core uses an explicit development replace to the
-sibling SDK. Publish/pin/remove replace only when authorized.
+Core pins published SDK `v0.0.0-20261230133754-df96cfdf902a`; no sibling replace is required.
 
 ## Runtime connector/account switching
 

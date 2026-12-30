@@ -2,6 +2,8 @@
 
 # dfmpc
 
+> 文書再編中: 初期マイルストーンの記述と後続の追記を含む。現行手順はWebsiteのガイド、詳細契約は本書の参照先を確認する。旧説明との確認済み差分はWebsiteの文書監査へ記録している。
+
 Independent CLI for the existing DFMPD Unix socket. It never starts or manages
 the daemon. Run `go run ./cmd/dfmpd` in another terminal first.
 
@@ -26,8 +28,9 @@ go run ./cmd/dfmpc queue remove 2
 
 Use the entry IDs returned by add/list. Relative paths are converted to absolute
 paths in the CLI; queue add does not validate file availability until playback.
-Repeated adds are independent queue entries. Next/previous work only while a
-queue item is playing; stop preserves selection, and `queue play ID` restarts it.
+Repeated adds are independent queue entries. Next/previous play while Playing,
+load paused when the backend supports it, and only change selection while Stopped.
+Stop preserves selection, and `queue play ID` restarts it.
 `queue play` without an ID restarts from the first queue entry, even when another
 entry is selected. Natural EOF advances through the queue using the configured
 repeat/shuffle modes; the CLI does not clear or rebuild the queue. `queue` without
@@ -36,8 +39,9 @@ message and a nonzero exit status; destructive targets are never guessed.
 Optional queue persistence is configured in daemon settings.
 
 `play FILE` invokes the existing M2 direct playback API and clears selection on
-success, while retaining the queue. Selected/uncertain attempted entries cannot
-be removed; select another item or use direct playback first.
+success, while retaining the queue. Removing the current entry preserves playback
+independently of the queue.
+Only uncertain attempted entries remain protected from removal.
 
 Default socket: `$XDG_RUNTIME_DIR/dfmpd/control.sock`.
 Global options precede the command:

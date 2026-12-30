@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 dot-1245
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Opt-in real-library E2E. Never print credentials, URLs, titles, or lyrics.
 
 Uses a private D-Bus and runtime/config directory; does not alter desktop state.

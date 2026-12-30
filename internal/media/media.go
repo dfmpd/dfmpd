@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package media contains provisional internal media values, not a plugin schema.
 package media
 

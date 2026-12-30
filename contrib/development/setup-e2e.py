@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 dot-1245
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Opt-in real Navidrome setup E2E, using private config/runtime and random keyring refs.
 
 Reads the authorized Foundation .env without printing it. Creates temporary native

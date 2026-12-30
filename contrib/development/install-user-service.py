@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 dot-1245
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Install a foreground dfmpd user unit after checking an existing private config.
 
 No overwrite, autostart, environment import or secret-store changes by default.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package credentials defines host-owned secret references and lifecycle. It
 // exposes no OS object paths and grants plugins no arbitrary secret-read API.
 package credentials

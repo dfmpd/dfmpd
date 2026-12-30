@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package plugin owns the daemon-side Playback proxy and process supervision.
 // The independent SDK owns the experimental wire contract and stdio server.
 package plugin

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package i18n translates client presentation only. Protocol keys, identifiers
 // and provider text remain untouched; no daemon-global locale is introduced.
 package i18n

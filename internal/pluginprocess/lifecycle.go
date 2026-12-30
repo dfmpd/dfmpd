@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package pluginprocess owns Linux child/group cleanup independently of RPC categories.
 package pluginprocess
 

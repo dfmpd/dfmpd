@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+
 # DFMPD daemon (M2–M3)
 
 `dfmpd` is a foreground daemon with one shared Playback Adapter. It neither

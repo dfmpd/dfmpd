@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package library routes information/discovery operations outside Core's
 // playback worker. It knows capabilities and instances, never provider APIs.
 package library

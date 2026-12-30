@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 dot-1245
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Opt-in public YouTube page -> real extractor -> relay -> mpv null decoding.
 
 Supply a test video without music. No credentials, external music, audio output,

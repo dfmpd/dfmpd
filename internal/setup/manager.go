@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package setup orchestrates plugin-defined account registration. It owns no
 // service-specific schema or authentication logic; those belong to the plugin.
 package setup

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 dot-1245
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
 """Own generated silent video -> real yt-dlp -> Core -> mpv/mpvpaper.
 
 Default is null video/audio; --paper-output explicitly opens a wallpaper surface

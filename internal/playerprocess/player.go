@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package playerprocess owns daemon-launched public-IPC clients. It does not
 // implement OS media APIs, backend RPC, restart policies or media operations.
 package playerprocess

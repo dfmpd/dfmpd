@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 dot-1245
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package connector hosts multi-capability sessions independently of Core and
 // Playback v1. A Session owns the process; category clients only borrow it.
 package connector

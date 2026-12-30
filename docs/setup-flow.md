@@ -53,7 +53,9 @@ the configured default (or chooses the new Source if none exists). `dfmpc use`
 changes only the runtime default and leaves current playback and Queue intact.
 Supplementary Metadata providers are explicit, never inferred by provider name.
 
-Results report `saved` and `applied` separately. `saved=true, applied=false` means
+Normal output uses labeled human-readable fields (localized Saved/Applied);
+`--json` explicitly selects machine-readable JSON. Results report `saved` and
+`applied` separately. `saved=true, applied=false` means
 configuration/credential references were saved but activation failed; old runtime
 sessions remain installed. Resolve the error and run `dfmpc reload`; do not add the
 account again. `dfmpc setup status` shows persisted IDs and **active configuration

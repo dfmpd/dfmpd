@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/dfmpd/dfmpd/internal/credentials"
+	"github.com/dfmpd/dfmpd/internal/i18n"
 	"github.com/dfmpd/dfmpd/internal/ipc"
 	"io"
 	"os"
@@ -26,7 +27,7 @@ func readSecret(r io.Reader) (string, error) {
 	}
 	return value, nil
 }
-func credentialCommand(ctx context.Context, socket string, args []string, input io.Reader, out io.Writer, compact bool) error {
+func credentialCommand(ctx context.Context, socket string, args []string, input io.Reader, out io.Writer, compact bool, catalog i18n.Catalog) error {
 	if len(args) < 3 {
 		return errors.New("usage: credential status|delete INSTANCE REF; credential set INSTANCE REF --stdin")
 	}
@@ -65,9 +66,5 @@ func credentialCommand(ctx context.Context, socket string, args []string, input 
 	if e := ipc.Call(ctx, socket, method, params, &result); e != nil {
 		return e
 	}
-	encoder := json.NewEncoder(out)
-	if !compact {
-		encoder.SetIndent("", "  ")
-	}
-	return encoder.Encode(result)
+	return writeResult(out, method, result, compact, catalog)
 }

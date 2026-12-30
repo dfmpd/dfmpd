@@ -7,6 +7,7 @@ import (
 	"github.com/dfmpd/dfmpd-sdk/artwork"
 	"github.com/dfmpd/dfmpd-sdk/lyrics"
 	"github.com/dfmpd/dfmpd-sdk/media"
+	"github.com/dfmpd/dfmpd/internal/i18n"
 	"github.com/dfmpd/dfmpd/internal/ipc"
 	"io"
 	"os"
@@ -27,7 +28,7 @@ func informationParams(args []string) (map[string]any, error) {
 	p["subject"] = ref
 	return p, nil
 }
-func fetchLyrics(ctx context.Context, socket string, args []string, out io.Writer, compact bool) error {
+func fetchLyrics(ctx context.Context, socket string, args []string, out io.Writer, compact bool, catalog i18n.Catalog) error {
 	p, e := informationParams(args)
 	if e != nil {
 		return e
@@ -62,11 +63,7 @@ func fetchLyrics(ctx context.Context, socket string, args []string, out io.Write
 	if json.Unmarshal(data, &doc) != nil {
 		return errors.New("invalid lyrics document")
 	}
-	encoder := json.NewEncoder(out)
-	if !compact {
-		encoder.SetIndent("", "  ")
-	}
-	return encoder.Encode(doc)
+	return writeResult(out, "media.lyrics", doc, compact, catalog)
 }
 func saveArtwork(ctx context.Context, socket, path string) error {
 	var listing artwork.Listing

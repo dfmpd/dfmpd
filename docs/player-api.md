@@ -98,5 +98,5 @@ Resolve失敗時は元の再生を維持する。世代・意図トークンの�
 
 `contrib/systemd/dfmpd.service`はフォアグラウンドDaemonをsystemd user serviceで管理する。
 CLIは起動管理を行わず、`dfmpc doctor`で接続・Playback・コネクタの状態と対処方法を確認する。
-通常のstatus/stateは人向け表示、`--json`は従来の機械向け出力を維持する。
+CLIの通常出力は人向け表示とし、検索/キュー等は表、詳細/操作結果は項目別表示、watchは時刻付き状態要約とする。`--json` の明示指定時のみ従来の機械向けJSONを返す（watchは1行1snapshot）。パイプでも自動でJSONへ切り替えない。
 詳細な導入手順はdevelopment-setup.mdを参照。

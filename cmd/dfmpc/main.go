@@ -36,7 +36,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	flags := flag.NewFlagSet("dfmpc", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	socket := flags.String("socket", "", "daemon Unix socket (default: XDG_RUNTIME_DIR/dfmpd/control.sock)")
-	compact := flags.Bool("json", false, "compact JSON output")
+	compact := flags.Bool("json", false, "machine-readable JSON instead of formatted text")
 	language := flags.String("lang", "", "display language: ja or en (default: locale)")
 	catalog, _ := i18n.Resolve("", os.Getenv)
 	defer func() {
@@ -81,36 +81,48 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		if e := ipc.Call(ctx, *socket, "player.state", nil, &s); e != nil {
 			return fmt.Errorf("cannot contact daemon (run dfmpc doctor): %w", e)
 		}
-		return printStateLocale(stdout, s, catalog)
+		return writeResult(stdout, "player.state", s, false, catalog)
 	}
 	if len(flags.Args()) == 1 && flags.Args()[0] == "watch" {
-		return ipc.Watch(ctx, *socket, func(raw json.RawMessage) error { _, e := fmt.Fprintln(stdout, string(raw)); return e })
+		return ipc.Watch(ctx, *socket, func(raw json.RawMessage) error {
+			if *compact {
+				_, e := fmt.Fprintln(stdout, string(raw))
+				return e
+			}
+			return writeResult(stdout, "player.changed", raw, false, catalog)
+		})
 	}
 	if len(flags.Args()) > 0 && flags.Args()[0] == "lyrics" {
-		return fetchLyrics(ctx, *socket, flags.Args()[1:], stdout, *compact)
+		return fetchLyrics(ctx, *socket, flags.Args()[1:], stdout, *compact, catalog)
 	}
 	if len(flags.Args()) == 3 && flags.Args()[0] == "artwork" && flags.Args()[1] == "save" {
-		return saveArtwork(ctx, *socket, flags.Args()[2])
+		if e := saveArtwork(ctx, *socket, flags.Args()[2]); e != nil {
+			return e
+		}
+		if *compact {
+			return nil
+		} // Preserve the file-writing command's machine-mode stdout.
+		return writeResult(stdout, "artwork.saved", map[string]string{"saved_to": flags.Args()[2]}, false, catalog)
 	}
 	if a := flags.Args(); len(a) == 4 && a[0] == "play" && (a[1] == "album" || a[1] == "playlist") {
-		return playCollection(ctx, *socket, a[1], a[2], a[3], stdout, *compact)
+		return playCollection(ctx, *socket, a[1], a[2], a[3], stdout, *compact, catalog)
 	}
 	if a := flags.Args(); len(a) == 3 && a[0] == "play-url" {
-		return playURI(ctx, *socket, a[1], a[2], stdout, *compact)
+		return playURI(ctx, *socket, a[1], a[2], stdout, *compact, catalog)
 	}
 	if a := flags.Args(); len(a) == 2 && a[0] == "play" {
 		if uri, e := url.Parse(a[1]); e == nil && (uri.Scheme == "https" || uri.Scheme == "http") {
-			return playURI(ctx, *socket, "", a[1], stdout, *compact)
+			return playURI(ctx, *socket, "", a[1], stdout, *compact, catalog)
 		}
 	}
 	if a := flags.Args(); len(a) > 0 && a[0] == "credential" {
-		return credentialCommand(ctx, *socket, a[1:], os.Stdin, stdout, *compact)
+		return credentialCommand(ctx, *socket, a[1:], os.Stdin, stdout, *compact, catalog)
 	}
 	if a := flags.Args(); len(a) == 2 && a[0] == "chapter" {
 		if e := playChapter(ctx, *socket, a[1]); e != nil {
 			return e
 		}
-		return json.NewEncoder(stdout).Encode(map[string]bool{"accepted": true})
+		return writeResult(stdout, "player.set_position", map[string]bool{"accepted": true}, *compact, catalog)
 	}
 	method, params, err := command(flags.Args())
 	if err != nil {
@@ -120,11 +132,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 	if err := ipc.Call(ctx, *socket, method, params, &result); err != nil {
 		return err
 	}
-	encoder := json.NewEncoder(stdout)
-	if !*compact {
-		encoder.SetIndent("", "  ")
-	}
-	return encoder.Encode(result)
+	return writeResult(stdout, method, result, *compact, catalog)
 }
 func command(args []string) (string, any, error) {
 	invalid := func() (string, any, error) { return "", nil, i18n.MessageError("error.command") }

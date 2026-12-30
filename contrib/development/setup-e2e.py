@@ -98,7 +98,7 @@ def wizard(command, env, instance, settings):
                 raise RuntimeError('wizard completion timed out')
         while receive(.1):
             pass
-        if process.returncode or b'"applied": true' not in captured or settings[field].encode() in captured:
+        if process.returncode or b'Applied: yes' not in captured or b'Saved: yes' not in captured or settings[field].encode() in captured:
             raise RuntimeError('wizard failed or disclosed secret')
     finally:
         if process.poll() is None:

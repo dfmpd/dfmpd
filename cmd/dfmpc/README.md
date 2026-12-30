@@ -38,8 +38,19 @@ Global options precede the command:
 go run ./cmd/dfmpc --socket /path/to/control.sock --json queue list
 ```
 
-Output is JSON (indented by default, compact with `--json`); errors go to stderr
-and produce a nonzero exit status. Each invocation makes one connection and
+Default output is formatted for people: search/Source/Queue/Player listings use
+tables; details and setup/credential outcomes use labeled fields; accepted control
+requests get a short acknowledgement. `watch` prints readable timestamped state
+summaries. Japanese/English presentation follows the locale or `--lang`.
+
+Use the explicit global `--json` option for scripts, including pipes: output is
+compact JSON with unchanged protocol keys/values, and `--json watch` remains
+newline-delimited JSON snapshots. No TTY detection changes the output mode.
+`artwork save` writes the image file, reports its path in human mode and retains
+its existing silent stdout in JSON mode. Errors go to stderr and produce a
+nonzero exit status. Human output is not a stable parsing interface.
+
+Each basic control invocation makes one connection and
 request, with a fifteen-second total timeout and no automatic retry.
 A timeout or lost response does not prove the operation was not executed.
 Check queue outcome/selection and playback status before issuing another command.
@@ -110,3 +121,24 @@ Account registration: `dfmpc setup` (wizard) or `dfmpc setup add library --id ho
 inline inputs with hidden password prompt). Automation uses `--secret-stdin` and
 `--json`; no password argv or manual config editing is needed. See
 [account setup and recovery](../../docs/setup-flow.md).
+
+
+## Human output and automation
+
+```sh
+dfmpc search home 'track title'          # title/artist/album, Source and stable IDs
+dfmpc queue list                        # entry ID and Media Identity; no extra lookups
+dfmpc setup status                      # labeled configuration and instance details
+dfmpc watch                             # human state summaries
+dfmpc --json search home 'track title'   # stable machine output
+dfmpc --json watch                       # JSON snapshot per line
+```
+
+Displayed item/entry IDs remain unchanged and usable in later commands. Source
+page output includes `Next page: --offset N` when more results are available.
+Queue output keeps selected/attempted entries and unknown operation outcomes;
+setup output distinguishes saved, applied and cleanup/recovery states. Formatting
+does not issue metadata requests, restart services or resend successful actions.
+Lyrics are grouped by layer/language with available timestamps; `--json lyrics`
+retains complete karaoke cues/agents/offsets for clients. Provider text is escaped
+for terminal control characters in human output without altering JSON values.

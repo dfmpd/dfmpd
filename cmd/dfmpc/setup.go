@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -45,13 +44,8 @@ func setupCommand(ctx context.Context, socket string, args []string, input io.Re
 	return u.run(ctx, args, compact)
 }
 func (u setupUI) run(ctx context.Context, args []string, compact bool) error {
-	encode := func(v any) error {
-		e := json.NewEncoder(u.out)
-		if !compact {
-			e.SetIndent("", "  ")
-		}
-		return e.Encode(v)
-	}
+	encode := func(v any) error { return writeResult(u.out, "setup", v, compact, i18n.Catalog{Language: u.language}) }
+
 	var status setup.Status
 	if e := u.call(ctx, "setup.status", nil, &status); e != nil {
 		return e

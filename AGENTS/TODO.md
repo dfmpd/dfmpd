@@ -649,3 +649,10 @@ follow-up additions are recorded as focused local commits; push/publication is n
 - [x] Opt-in real-server wizard/inline E2E, two instances and mpv null playback.
 - [ ] Account edit/removal, automatic snapshot/ref recovery and other platform secret prompts.
 - Contract/limitations: [setup-flow.md](../docs/setup-flow.md).
+
+### CLI output usability
+
+- [x] Formatted human output by default for listings, details, controls, setup, credentials and watch.
+- [x] Explicit `--json` preserves machine keys/values and newline-delimited watch snapshots, including pipes.
+- [x] Localized labels, paging/identity visibility, partial/unknown outcomes and terminal-control escaping.
+- [x] Formatting adds no RPCs, queue mutations, automatic retries or dependencies.

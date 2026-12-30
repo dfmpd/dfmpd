@@ -93,3 +93,11 @@ func TestSetupCanceledAndPartialResult(t *testing.T) {
 		t.Fatal("partial success hidden", e)
 	}
 }
+
+func TestSetupHumanOutputPreservesPartialSuccess(t *testing.T) {
+	u, _, out, _, calls := testSetupUI(t, "PRIVATE_VALUE\n", false)
+	e := u.run(t.Context(), []string{"add", "library", "--id", "home", "--set", "server=https://music.invalid", "--set", "username=user", "--secret-stdin", "password"}, false)
+	if e == nil || *calls != 1 || json.Valid(out.Bytes()) || !strings.Contains(out.String(), "設定保存: はい") || !strings.Contains(out.String(), "稼働環境への反映: いいえ") || strings.Contains(out.String(), "PRIVATE_VALUE") {
+		t.Fatal("human partial outcome hidden or disclosed", e, out.String())
+	}
+}

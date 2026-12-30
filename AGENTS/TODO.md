@@ -637,3 +637,15 @@ follow-up additions are recorded as focused local commits; push/publication is n
 - [x] Metadata-enabled mixed stress 100 cycles and systemd restore, stable FD 26 -> 26.
 - [ ] Normal login/relogin, personal accounts, subjective audio/video and actual Discord display acceptance.
 - MA is explicitly outside this pass. Advanced Identification/other file formats remain future scope.
+
+### Plugin-defined account setup
+
+- [x] Generic `dfmpc setup` wizard and inline `setup add`, shared setup IPC.
+- [x] SDK pre-authentication declarative forms; Navidrome password/API-key forms.
+- [x] Connection test, native keyring-only secret storage, conflict/duplicate checks.
+- [x] ConfigLang render/round-trip validation, private snapshots and atomic boot file-reference publication.
+- [x] Saved/applied split, safe rollback/cleanup reporting and serialized live reload.
+- [x] Supplementary Metadata provider selection participates in staged reload.
+- [x] Opt-in real-server wizard/inline E2E, two instances and mpv null playback.
+- [ ] Account edit/removal, automatic snapshot/ref recovery and other platform secret prompts.
+- Contract/limitations: [setup-flow.md](../docs/setup-flow.md).

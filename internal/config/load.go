@@ -20,31 +20,8 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 func Load(ctx context.Context, bootPath string, o Overrides) (Selection, error) {
-	b, err := LoadBoot(bootPath)
+	b, r, err := LoadModel(ctx, bootPath)
 	if err != nil {
-		return Selection{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	input, _ := json.Marshal(Request{Version: Version, Plugins: b.Files.Plugins, Daemon: b.Files.Daemon})
-	cmd := exec.CommandContext(ctx, b.ConfigLang.Executable, b.ConfigLang.Args...)
-	cmd.Dir = filepath.Dir(b.ConfigLang.Executable)
-	cmd.Stdin = bytes.NewReader(input)
-	cmd.WaitDelay = time.Second
-	if err := contain(cmd); err != nil {
-		return Selection{}, err
-	}
-	var output limitedBuffer
-	cmd.Stdout = &output
-	// Parser stderr may contain source fragments/secrets; never forward it automatically.
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return Selection{}, ctx.Err()
-		}
-		return Selection{}, errors.New("ConfigLang failed or exceeded output limit")
-	}
-	var r Response
-	if err = JSON(output.Bytes(), &r); err != nil {
 		return Selection{}, err
 	}
 	selected, e := r.Select(filepath.Dir(b.Files.Plugins), o)
@@ -58,5 +35,40 @@ func Load(ctx context.Context, bootPath string, o Overrides) (Selection, error) 
 			selected.QueueState = relative(filepath.Dir(b.Files.Daemon), r.Daemon.Queue.StateFile)
 		}
 	}
+	selected.BootPath, _ = filepath.Abs(bootPath)
 	return selected, e
+}
+
+// Exchange invokes only the ConfigLang selected by the trusted bootstrap.
+func Exchange(ctx context.Context, b Boot, request, result any) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	input, e := json.Marshal(request)
+	if e != nil || len(input) > MaxSize {
+		return errors.New("ConfigLang input exceeds limit")
+	}
+	cmd := exec.CommandContext(ctx, b.ConfigLang.Executable, b.ConfigLang.Args...)
+	cmd.Dir = filepath.Dir(b.ConfigLang.Executable)
+	cmd.Stdin = bytes.NewReader(input)
+	cmd.WaitDelay = time.Second
+	if e := contain(cmd); e != nil {
+		return e
+	}
+	var output limitedBuffer
+	cmd.Stdout = &output
+	if e := cmd.Run(); e != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("ConfigLang operation failed (parser may not support saving)")
+	}
+	return JSON(output.Bytes(), result)
+}
+func LoadModel(ctx context.Context, path string) (Boot, Response, error) {
+	b, e := LoadBoot(path)
+	var r Response
+	if e == nil {
+		e = Exchange(ctx, b, Request{Version: Version, Plugins: b.Files.Plugins, Daemon: b.Files.Daemon}, &r)
+	}
+	return b, r, e
 }

@@ -16,6 +16,28 @@ func run(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var action struct {
+		Operation string `json:"operation"`
+	}
+	if json.Unmarshal(data, &action) != nil {
+		return errors.New("invalid ConfigLang request")
+	}
+	if action.Operation != "" {
+		var req config.RenderRequest
+		if e := config.JSON(data, &req); e != nil {
+			return e
+		}
+		rendered, e := config.RenderTOML(req)
+		if e != nil {
+			return e
+		}
+		encoded, e := json.Marshal(rendered)
+		if e != nil || len(encoded)+1 > config.MaxSize {
+			return errors.New("rendered configuration exceeds limit")
+		}
+		_, e = out.Write(append(encoded, '\n'))
+		return e
+	}
 	var req config.Request
 	if err = config.JSON(data, &req); err != nil {
 		return err

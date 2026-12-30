@@ -49,6 +49,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 		fmt.Fprintln(stderr, help.Text("help.intro"))
 		fmt.Fprintln(stderr, "usage: dfmpc [--socket PATH] [--json] doctor|status|state|watch|play [FILE]|pause|resume|toggle|stop|seek SECONDS|volume PERCENT|next|previous|info\n       dfmpc [options] sources|instances|use INSTANCE|reload|search [INSTANCE] QUERY [--offset N --limit N]|browse [INSTANCE]\n       dfmpc [options] queue add FILE|add INSTANCE ITEM|list [--offset N --limit N]|remove ID|play ID\n       dfmpc [options] metadata|artwork|lyrics|chapters [INSTANCE ITEM]\n       dfmpc [options] artwork save DESTINATION")
 		fmt.Fprintln(stderr, "       dfmpc [options] chapter N; metadata|chapters [INSTANCE ITEM] --refresh")
+		fmt.Fprintln(stderr, "       dfmpc [options] setup [status|describe IMPLEMENTATION|add IMPLEMENTATION --id NAME --set FIELD=VALUE --secret-stdin FIELD --default]")
 		fmt.Fprintln(stderr, "       dfmpc [options] credential status|delete INSTANCE REF; credential set INSTANCE REF --stdin")
 		fmt.Fprintln(stderr, "       dfmpc [options] players|repeat off|track|queue|shuffle on|off\n       dfmpc [options] albums|artists|playlists [INSTANCE] [--offset N --limit N]\n       dfmpc [options] browse INSTANCE --parent-kind artist|album|playlist --parent ID\n       dfmpc [options] play album|playlist INSTANCE ID\n       dfmpc [options] queue add-many INSTANCE ID...|move ID [BEFORE_ID]|clear|modes|album INSTANCE ID|playlist INSTANCE ID")
 	}
@@ -68,6 +69,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (err erro
 			return errors.New("XDG_RUNTIME_DIR must be absolute, or supply --socket")
 		}
 		*socket = filepath.Join(runtime, "dfmpd", "control.sock")
+	}
+	if a := flags.Args(); len(a) > 0 && a[0] == "setup" {
+		return setupCommand(ctx, *socket, a[1:], os.Stdin, stdout, stderr, *compact, catalog)
 	}
 	if len(flags.Args()) == 1 && flags.Args()[0] == "doctor" {
 		return doctorLocale(ctx, *socket, stdout, *compact, catalog)

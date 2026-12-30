@@ -40,3 +40,7 @@ Stop cannot be undone by Resume. See [Player API](docs/player-api.md).
 常用化の[検証記録](docs/daily-use-validation.md)と[Quickshell向け契約](docs/quickshell-client.md)も参照してください。
 
 [Metadata/Chapters契約](docs/metadata.md)には、独立ファイル検査、補完、出典、旧API互換と再生世代付き採用を記載しています。
+
+Account setup without file editing: `dfmpc setup` or `dfmpc setup add`; plugin-defined
+forms validate connections, store secrets in the native keyring and apply accounts
+without a daemon restart. See [setup commands and recovery](docs/setup-flow.md).

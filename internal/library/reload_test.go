@@ -22,12 +22,18 @@ func TestReloadHelper(t *testing.T) {
 		var p struct {
 			Fail          bool   `json:"fail"`
 			RequireSecret bool   `json:"require_secret"`
+			Metadata      bool   `json:"metadata"`
 			Password      string `json:"password"`
 		}
 		if json.Unmarshal(settings, &p) != nil || p.Fail || p.RequireSecret && p.Password != "fixture-secret" {
 			return nil, errors.New("initialization refused")
 		}
-		return &protocol.Backend{Categories: map[string]protocol.Capability{"source": {Version: 1, Operations: []string{"search"}}}, Handlers: map[string]protocol.Handler{"source.search": func(context.Context, json.RawMessage) (any, error) { return struct{}{}, nil }}}, nil
+		b := &protocol.Backend{Categories: map[string]protocol.Capability{"source": {Version: 1, Operations: []string{"search"}}}, Handlers: map[string]protocol.Handler{"source.search": func(context.Context, json.RawMessage) (any, error) { return struct{}{}, nil }}}
+		if p.Metadata {
+			b.Categories["metadata"] = protocol.Capability{Version: 1, Operations: []string{"get"}}
+			b.Handlers["metadata.get"] = func(context.Context, json.RawMessage) (any, error) { return struct{}{}, nil }
+		}
+		return b, nil
 	})
 	if e != nil {
 		os.Exit(1)
@@ -192,5 +198,70 @@ func TestReloadDrainsOldSessionLease(t *testing.T) {
 	case <-old.done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("old session did not retire")
+	}
+}
+
+func TestConfiguredReloadUpdatesMetadataProvidersAtomically(t *testing.T) {
+	home := fixture(t, "home", `{}`)
+	// Provider selection is committed in the same registry transaction.
+	l, e := Open(t.Context(), []connector.Options{home})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	apply := func(_ context.Context, _ map[string]resolver.Resolver, _ []string, install func() error) error {
+		return install()
+	}
+	l.SetLoader(func(context.Context) ([]connector.Options, string, []string, error) {
+		return []connector.Options{home}, "home", []string{"missing"}, nil
+	})
+	before := l.Instances()
+	if _, e := l.ReloadConfigured(t.Context(), apply); e == nil {
+		t.Fatal("missing metadata provider accepted")
+	}
+	if !reflect.DeepEqual(before, l.Instances()) || len(l.metadataProviders) != 0 {
+		t.Fatal("failed provider reload changed runtime")
+	}
+	l.SetLoader(func(context.Context) ([]connector.Options, string, []string, error) {
+		return []connector.Options{home}, "home", []string{}, nil
+	})
+	if _, e := l.ReloadConfigured(t.Context(), apply); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestConfiguredProviderSelectionSuccessAndRollback(t *testing.T) {
+	o := fixture(t, "home", `{"metadata":true}`)
+	o.Required["metadata"] = 1
+	l, e := Open(t.Context(), []connector.Options{o})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	l.SetLoader(func(context.Context) ([]connector.Options, string, []string, error) {
+		return []connector.Options{o}, "home", []string{"home"}, nil
+	})
+	apply := func(_ context.Context, _ map[string]resolver.Resolver, _ []string, install func() error) error {
+		return install()
+	}
+	if _, e := l.ReloadConfigured(t.Context(), apply); e != nil {
+		t.Fatal(e)
+	}
+	if !reflect.DeepEqual(l.metadataProviders, []string{"home"}) {
+		t.Fatal("provider selection not installed")
+	}
+	l.SetLoader(func(context.Context) ([]connector.Options, string, []string, error) {
+		return []connector.Options{o}, "home", []string{}, nil
+	})
+	if _, e := l.ReloadConfigured(t.Context(), func(context.Context, map[string]resolver.Resolver, []string, func() error) error {
+		return errors.New("rejected")
+	}); e == nil {
+		t.Fatal("rejected transaction accepted")
+	}
+	if !reflect.DeepEqual(l.metadataProviders, []string{"home"}) {
+		t.Fatal("rejected transaction changed providers")
+	}
+	if _, e := l.ReloadConfigured(t.Context(), apply); e != nil || len(l.metadataProviders) != 0 {
+		t.Fatal("provider removal failed", e)
 	}
 }

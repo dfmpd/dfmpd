@@ -80,6 +80,7 @@ type Overrides struct {
 	Args       *[]string
 }
 type Selection struct {
+	BootPath                   string
 	MetadataProviders          []string
 	AllowUnavailableConnectors bool
 	QueueState                 string

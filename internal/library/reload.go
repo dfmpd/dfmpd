@@ -34,7 +34,7 @@ func (s *slot) hasSource() bool {
 
 // Loader rereads only the daemon's trusted startup configuration. Public IPC
 // cannot supply executable paths or credentials to this callback.
-type Loader func(context.Context) ([]connector.Options, string, error)
+type Loader func(context.Context) ([]connector.Options, string, []string, error)
 
 // Apply installs a registry inside Core's command worker, after checking that
 // replaced/removed identities are not referenced by its queue/current item.
@@ -136,13 +136,16 @@ func (l *Library) ReloadConfigured(ctx context.Context, apply Apply) (ReloadResu
 	if loader == nil {
 		return ReloadResult{}, &protocol.Error{Code: protocol.Unsupported, Message: "configuration reload unavailable"}
 	}
-	options, selected, e := loader(ctx)
+	options, selected, providers, e := loader(ctx)
 	if e != nil {
 		return ReloadResult{}, e
 	}
-	return l.Reload(ctx, options, selected, apply)
+	return l.reload(ctx, options, selected, providers, true, apply)
 }
-func (l *Library) Reload(ctx context.Context, options []connector.Options, selected string, apply Apply) (result ReloadResult, err error) {
+func (l *Library) Reload(ctx context.Context, options []connector.Options, selected string, apply Apply) (ReloadResult, error) {
+	return l.reload(ctx, options, selected, nil, false, apply)
+}
+func (l *Library) reload(ctx context.Context, options []connector.Options, selected string, providers []string, updateProviders bool, apply Apply) (result ReloadResult, err error) {
 	select {
 	case l.reloadGate <- struct{}{}:
 		defer func() { <-l.reloadGate }()
@@ -257,6 +260,19 @@ func (l *Library) Reload(ctx context.Context, options []connector.Options, selec
 			return result, errors.New("default source is not an active Source instance")
 		}
 	}
+	if updateProviders {
+		seen := map[string]bool{}
+		if len(providers) > 8 {
+			return result, errors.New("metadata provider limit exceeded")
+		}
+		for _, id := range providers {
+			entry := desired[id]
+			if seen[id] || entry == nil || entry.options.Required["metadata"] != 1 {
+				return result, errors.New("invalid metadata provider selection")
+			}
+			seen[id] = true
+		}
+	}
 	changed := append([]string{}, result.Removed...)
 	for _, id := range result.Replaced {
 		// Reopening a dead session with identical trusted configuration keeps
@@ -275,6 +291,9 @@ func (l *Library) Reload(ctx context.Context, options []connector.Options, selec
 			return e
 		}
 		l.sessions = desired
+		if updateProviders {
+			l.metadataProviders = append([]string(nil), providers...)
+		}
 		for _, entry := range staged {
 			l.all[entry] = true
 		}

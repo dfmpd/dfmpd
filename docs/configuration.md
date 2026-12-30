@@ -238,7 +238,15 @@ Top-level `metadata_providers=["file-info"]` lists up to eight active Metadata
 connector instances in supplementation order. The Source's own metadata is
 preferred. Only explicit resource inspection is cross-provider in this version;
 opaque item IDs are never forwarded to an unrelated account. See metadata.md.
-Changing the provider selection requires restart; normal account reload remains.
+Provider selection is applied atomically by `dfmpc reload` together with the connector registry. Failed initialization or Core rejection preserves the previous provider selection.
 `dfmpd -check [-boot PATH]` loads/validates configuration without starting Playback,
 contacting accounts or querying credentials. It invokes the configured ConfigLang,
 which is trusted executable code, and does not prove that external services are up.
+
+## Plugin-defined account setup
+
+`dfmpc setup` and `dfmpc setup add` use plugin-declared forms, native keyring storage,
+connection validation and staged live reload. Configuration is rendered by the
+selected ConfigLang into a private snapshot and published by an atomic bootstrap
+file-reference switch. See [setup-flow.md](setup-flow.md) for commands, active file
+paths, saved/applied results and recovery limitations.

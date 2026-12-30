@@ -19,6 +19,7 @@ import (
 	"github.com/dfmpd/dfmpd/internal/library"
 	"github.com/dfmpd/dfmpd/internal/playback/plugin"
 	"github.com/dfmpd/dfmpd/internal/playerprocess"
+	"github.com/dfmpd/dfmpd/internal/setup"
 	"github.com/dfmpd/dfmpd/internal/source/local"
 )
 
@@ -82,27 +83,24 @@ func main() {
 		fmt.Fprintln(os.Stdout, "configuration valid")
 		return
 	}
-	loader := func(ctx context.Context) ([]connector.Options, string, error) {
+	loader := func(ctx context.Context) ([]connector.Options, string, []string, error) {
 		next, e := config.Load(ctx, path, overrides)
 		if e != nil {
-			return nil, "", errors.New("configuration reload failed")
+			return nil, "", nil, errors.New("configuration reload failed")
 		}
 		if next.Instance != selected.Instance || next.ExpectedName != selected.ExpectedName || !reflect.DeepEqual(next.Command, selected.Command) {
-			return nil, "", errors.New("Playback changes require daemon restart")
-		}
-		if !reflect.DeepEqual(next.MetadataProviders, selected.MetadataProviders) {
-			return nil, "", errors.New("Metadata provider selection changes require restart")
+			return nil, "", nil, errors.New("Playback changes require daemon restart")
 		}
 		if !reflect.DeepEqual(next.Players, selected.Players) {
-			return nil, "", errors.New("Player registration changes require daemon restart")
+			return nil, "", nil, errors.New("Player registration changes require daemon restart")
 		}
 		if next.QueueState != selected.QueueState {
-			return nil, "", errors.New("Queue persistence changes require daemon restart")
+			return nil, "", nil, errors.New("Queue persistence changes require daemon restart")
 		}
 		if next.AllowUnavailableConnectors != selected.AllowUnavailableConnectors {
-			return nil, "", errors.New("connector startup policy changes require daemon restart")
+			return nil, "", nil, errors.New("connector startup policy changes require daemon restart")
 		}
-		return next.Connectors, next.DefaultSource, nil
+		return next.Connectors, next.DefaultSource, next.MetadataProviders, nil
 	}
 	if err := runSelectedWithReload(ctx, selected, loader); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -164,5 +162,9 @@ func runSelectedWithReload(ctx context.Context, selected config.Selection, loade
 	players := playerprocess.Start(selected.Players, socket.Path())
 	defer func() { err = errors.Join(err, players.Close()) }()
 	fmt.Fprintln(os.Stderr, "dfmpd listening on", socket.Path())
-	return ipc.ServeWithServices(ctx, socket.UnixListener, session, ipc.Services{Library: collection, Players: players, Credentials: secrets})
+	var registration *setup.Manager
+	if selected.BootPath != "" {
+		registration = setup.New(selected.BootPath, secrets, func(ctx context.Context) (any, error) { return collection.ReloadConfigured(ctx, session.UpdateSources) })
+	}
+	return ipc.ServeWithServices(ctx, socket.UnixListener, session, ipc.Services{Library: collection, Players: players, Credentials: secrets, Setup: registration})
 }

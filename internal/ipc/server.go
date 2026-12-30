@@ -14,6 +14,7 @@ import (
 	"github.com/dfmpd/dfmpd/internal/credentials"
 	"github.com/dfmpd/dfmpd/internal/library"
 	"github.com/dfmpd/dfmpd/internal/playerprocess"
+	"github.com/dfmpd/dfmpd/internal/setup"
 )
 
 const (
@@ -37,6 +38,7 @@ func ServeWithPlayers(ctx context.Context, listener net.Listener, c *core.Core, 
 }
 
 type Services struct {
+	Setup       *setup.Manager
 	Library     *library.Library
 	Players     *playerprocess.Group
 	Credentials credentials.Store
@@ -113,7 +115,7 @@ func serveServicesConnection(ctx context.Context, conn net.Conn, c *core.Core, s
 		if serveSubscription(ctx, conn, c, frame) {
 			return
 		}
-		out := handleCredentials(ctx, c, services, frame)
+		out := handleSetup(ctx, c, services, frame)
 		if out != nil && writeResponse(conn, out) != nil {
 			return
 		}

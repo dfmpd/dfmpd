@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dfmpd/dfmpd-sdk/protocol"
+	"github.com/dfmpd/dfmpd-sdk/setup"
 	"github.com/dfmpd/dfmpd/internal/pluginprocess"
 )
 
@@ -53,7 +54,22 @@ type Session struct {
 	instanceID                    string
 }
 
-func Open(ctx context.Context, o Options) (*Session, error) {
+func Open(ctx context.Context, o Options) (*Session, error) { return openSession(ctx, o, nil) }
+
+// DescribeSetup uses the same bounded process supervision as normal sessions,
+// without invoking initialization or sending credentials.
+func DescribeSetup(ctx context.Context, o Options) (setup.Descriptor, error) {
+	var d setup.Descriptor
+	_, e := openSession(ctx, o, &d)
+	if e == nil {
+		e = d.Validate()
+	}
+	if e == nil && d.Name != o.ExpectedName {
+		e = errors.New("setup plugin identity mismatch")
+	}
+	return d, e
+}
+func openSession(ctx context.Context, o Options, description *setup.Descriptor) (*Session, error) {
 	if !strings.ContainsRune(o.Executable, os.PathSeparator) || o.ExpectedName == "" || o.InstanceID == "" || strings.ContainsAny(o.InstanceID, "/\\\x00") || o.InstanceID == "." || o.InstanceID == ".." {
 		return nil, errors.New("invalid connector registration")
 	}
@@ -105,6 +121,13 @@ func Open(ctx context.Context, o Options) (*Session, error) {
 		defer close(s.cleanupDone)
 		s.cleanupErr = pluginprocess.Supervise(s.cmd, s.broken, s.readerDone, s.wait, s.fail, func() { s.waitErr = s.cmd.Wait(); close(s.wait) })
 	}()
+	if description != nil {
+		e = s.call(ctx, "plugin.describe_setup", map[string]int{"version": setup.Version}, description, false)
+		// A descriptor is a one-shot exchange. Retire even an uncooperative peer.
+		s.fail(errors.New("setup descriptor complete"))
+		<-s.cleanupDone
+		return nil, e
+	}
 	e = s.call(ctx, "plugin.initialize", protocol.Initialization{Version: protocol.Version, Settings: o.Settings}, &s.caps, false)
 	if e == nil && s.caps.Name != o.ExpectedName {
 		e = errors.New("connector identity mismatch")

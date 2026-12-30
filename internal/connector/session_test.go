@@ -14,6 +14,7 @@ import (
 	"github.com/dfmpd/dfmpd-sdk/media"
 	"github.com/dfmpd/dfmpd-sdk/metadata"
 	"github.com/dfmpd/dfmpd-sdk/protocol"
+	"github.com/dfmpd/dfmpd-sdk/setup"
 )
 
 // Test executable doubles as an independent plugin. Synchronization between
@@ -26,6 +27,17 @@ func TestConnectorHelper(t *testing.T) {
 	mode := args[len(args)-1]
 	if mode == "crash-init" {
 		os.Exit(7)
+	}
+	if mode == "setup" || mode == "setup-invalid" {
+		d := setup.Descriptor{Version: 1, Name: "fixture", Label: "Fixture", Forms: []setup.Form{{ID: "password", Label: "Password", Fields: []setup.Field{{Name: "password", Label: "Password", Type: "secret", Required: true}}}}}
+		if mode == "setup-invalid" {
+			d.Forms = nil
+		}
+		e := protocol.ServeDescribed(context.Background(), os.Stdin, os.Stdout, "fixture", d, func(context.Context, json.RawMessage) (*protocol.Backend, error) { os.Exit(8); return nil, nil })
+		if e != nil {
+			os.Exit(9)
+		}
+		os.Exit(0)
 	}
 	var count atomic.Int64
 	release := make(chan struct{})
@@ -324,5 +336,21 @@ func TestCrashReleasesOtherCategoryWaiters(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("pending request not released")
+	}
+}
+
+func TestDescribeSetupProcess(t *testing.T) {
+	for _, mode := range []string{"setup", "setup-invalid", "auth"} {
+		t.Run(mode, func(t *testing.T) {
+			o := options(t, mode, "probe")
+			d, e := DescribeSetup(t.Context(), o)
+			if mode == "setup" {
+				if e != nil || d.Name != "fixture" {
+					t.Fatal("descriptor failed", e)
+				}
+			} else if e == nil {
+				t.Fatal("accepted unsupported or invalid descriptor")
+			}
+		})
 	}
 }

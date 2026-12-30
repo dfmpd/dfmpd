@@ -104,3 +104,9 @@ See docs/development-setup.md, docs/queue.md, docs/credentials.md and
 `chapters [INSTANCE ITEM] [--refresh]`, `chapter N` (one-based), and
 `metadata [INSTANCE ITEM] --refresh` use the bounded adopted-information API.
 Chapter selection uses boot/generation guards and does not reload media.
+
+Account registration: `dfmpc setup` (wizard) or `dfmpc setup add library --id home
+--set server=https://music.example.invalid --set username=alice --default` (public
+inline inputs with hidden password prompt). Automation uses `--secret-stdin` and
+`--json`; no password argv or manual config editing is needed. See
+[account setup and recovery](../../docs/setup-flow.md).

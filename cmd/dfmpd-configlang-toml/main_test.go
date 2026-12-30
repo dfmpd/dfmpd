@@ -44,3 +44,45 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderRoundTripUsesPrivateSettingsAndExactNumbers(t *testing.T) {
+	r := config.Response{Version: 1, Registry: config.Registry{Implementations: map[string]config.Implementation{"library": {Kind: "connector", Executable: "/bin/plugin", ExpectedName: "fixture", Categories: map[string]int{"source": 1}}}, Instances: map[string]config.Instance{"home": {Implementation: "library", Credentials: map[string]string{"password": "ref-only"}, Settings: json.RawMessage(`{"large":9007199254740993,"server":"https://example.invalid","enabled":true}`)}}}}
+	input, _ := json.Marshal(config.RenderRequest{Version: 1, Operation: "render", Model: r})
+	var output bytes.Buffer
+	if e := run(bytes.NewReader(input), &output); e != nil {
+		t.Fatal(e)
+	}
+	var rendered config.Rendered
+	if e := config.JSON(output.Bytes(), &rendered); e != nil {
+		t.Fatal(e)
+	}
+	dir := t.TempDir()
+	for name, data := range rendered.Files {
+		if filepath.Base(name) != name {
+			t.Fatal("unsafe path")
+		}
+		if e := os.WriteFile(filepath.Join(dir, name), data, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var registry config.Registry
+	if e := config.TOML(rendered.Files[rendered.Plugins], &registry); e != nil {
+		t.Fatal(e)
+	}
+	parsed := config.Response{Version: 1, Registry: registry}
+	if e := config.ParseInstanceFiles(&parsed, dir); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(string(parsed.Registry.Instances["home"].Settings), "9007199254740993") || parsed.Registry.Instances["home"].Credentials["password"] != "ref-only" {
+		t.Fatal("render lost exact values or credential reference")
+	}
+	if strings.Contains(string(rendered.Files[rendered.Plugins]), "https://") {
+		t.Fatal("private settings in public registry")
+	}
+	for _, bad := range []string{`{"version":1,"operation":"render","model":null}`, `{"version":99,"operation":"render","model":{}}`, string(input) + ` {}`} {
+		output.Reset()
+		if e := run(strings.NewReader(bad), &output); e == nil {
+			t.Fatal("invalid render request accepted")
+		}
+	}
+}

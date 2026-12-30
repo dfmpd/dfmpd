@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 dot-1245
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+version = 1
+
+# Cover project metadata and files without complete inline SPDX notices.
+# Existing per-file notices take precedence; do not override third-party notices.
+[[annotations]]
+path = [
+  ".gitignore",
+  "AGENTS/TODO.md",
+  "README.md",
+  "cmd/dfmpc/README.md",
+  "cmd/dfmpd/README.md",
+  "contrib/systemd/dfmpd.service",
+  "docs/configuration.md",
+  "docs/connector.md",
+  "docs/credentials.md",
+  "docs/daily-use-validation.md",
+  "docs/daily-use.md",
+  "docs/development-setup.md",
+  "docs/metadata.md",
+  "docs/playback-plugin.md",
+  "docs/player-api.md",
+  "docs/queue.md",
+  "docs/quickshell-client.md",
+  "docs/setup-flow.md",
+  "go.mod",
+  "go.sum",
+  "REUSE.toml",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 dot-1245"
+SPDX-License-Identifier = "AGPL-3.0-or-later"

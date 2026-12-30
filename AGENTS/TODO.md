@@ -656,3 +656,10 @@ follow-up additions are recorded as focused local commits; push/publication is n
 - [x] Explicit `--json` preserves machine keys/values and newline-delimited watch snapshots, including pipes.
 - [x] Localized labels, paging/identity visibility, partial/unknown outcomes and terminal-control escaping.
 - [x] Formatting adds no RPCs, queue mutations, automatic retries or dependencies.
+
+### CLI help and intentional defaults
+
+- [x] `queue play` without an ID starts the first entry with a revision guard; EOF advancement stays daemon-owned.
+- [x] Bare `queue` lists entries; empty queues have actionable messages; destructive targets remain explicit.
+- [x] Offline localized subcommand help and `help COMMAND [SUBCOMMAND]`, before socket/secret/plugin activity.
+- [x] Tests cover prior selection, explicit IDs, empty/conflicting queues, interruption/no retry, output modes and help without a daemon.

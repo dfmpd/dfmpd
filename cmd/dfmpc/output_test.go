@@ -122,6 +122,7 @@ func TestCLIFormatsDefaultAndPreservesExplicitJSON(t *testing.T) {
 		method, raw string
 	}{
 		{[]string{"search", "home", "fixture"}, "source.search", `{"items":[],"offset":0,"next_offset":null}`},
+		{[]string{"queue"}, "queue.list", `{"entries":[],"total":0}`},
 		{[]string{"queue", "list"}, "queue.list", `{"entries":[],"total":0}`},
 		{[]string{"pause"}, "playback.pause", `{"accepted":true}`},
 		{[]string{"info"}, "daemon.info", `{"api_version":1,"subscriptions":true}`},

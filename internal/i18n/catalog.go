@@ -58,6 +58,8 @@ func (e *QueuedError) Error() string {
 func (e *QueuedError) Unwrap() error { return e.Cause }
 
 var messages = map[string][2]string{
+	"error.help_topic":      {"unknown help topic; use dfmpc --help", "ヘルプ対象のコマンドが見つかりません。dfmpc --help を確認してください"},
+	"error.queue_empty":     {"queue is empty; add tracks with dfmpc queue add FILE or dfmpc queue add INSTANCE ITEM", "キューが空です。dfmpc queue add FILE または dfmpc queue add INSTANCE ITEM で曲を追加してください"},
 	"error.chapter_number":  {"chapter number must be >= 1", "チャプター番号は1以上で指定してください"},
 	"error.chapter_range":   {"chapter number out of range", "チャプター番号が範囲外です"},
 	"error.no_current_item": {"no current track", "現在の曲がありません"},

@@ -10,6 +10,7 @@ go run ./cmd/dfmpc info
 go run ./cmd/dfmpc queue add "./first song.flac"
 go run ./cmd/dfmpc queue add "./second song.flac"
 go run ./cmd/dfmpc queue list --offset 0 --limit 20
+go run ./cmd/dfmpc queue play
 go run ./cmd/dfmpc queue play 1
 go run ./cmd/dfmpc next
 go run ./cmd/dfmpc previous
@@ -25,7 +26,12 @@ Use the entry IDs returned by add/list. Relative paths are converted to absolute
 paths in the CLI; queue add does not validate file availability until playback.
 Repeated adds are independent queue entries. Next/previous work only while a
 queue item is playing; stop preserves selection, and `queue play ID` restarts it.
-Observed natural EOF advances the queue in the daemon; queue persistence remains unimplemented.
+`queue play` without an ID restarts from the first queue entry, even when another
+entry is selected. Natural EOF advances through the queue using the configured
+repeat/shuffle modes; the CLI does not clear or rebuild the queue. `queue` without
+a subcommand is a shortcut for `queue list`. An empty queue gets an actionable
+message and a nonzero exit status; destructive targets are never guessed.
+Optional queue persistence is configured in daemon settings.
 
 `play FILE` invokes the existing M2 direct playback API and clears selection on
 success, while retaining the queue. Selected/uncertain attempted entries cannot
@@ -142,3 +148,30 @@ does not issue metadata requests, restart services or resend successful actions.
 Lyrics are grouped by layer/language with available timestamps; `--json lyrics`
 retains complete karaoke cues/agents/offsets for clients. Provider text is escaped
 for terminal control characters in human output without altering JSON values.
+
+
+## Command help and intentional defaults
+
+```sh
+dfmpc queue                         # list entries
+dfmpc queue play                    # restart from the first entry
+dfmpc queue play 8                  # explicitly start entry 8
+dfmpc queue --help
+dfmpc queue play --help
+dfmpc setup add --help
+dfmpc help queue play
+dfmpc --lang ja search --help
+```
+
+Subcommand help (`--help`, `-h`) and `help COMMAND [SUBCOMMAND]` are available
+without a runtime directory, daemon, credentials or network. Help is text even
+with `--json`. Bare `dfmpc`, `dfmpc credential` and `dfmpc player` show guidance;
+bare `dfmpc setup` retains the wizard, and bare `dfmpc play` retains start/resume.
+Do not confuse `play` (selected item) with `queue play` (restart the queue).
+
+Implicit queue playback reads only the first entry, then submits one play request
+with that queue revision. If another client edits the queue in between, the
+original revision-conflict error is returned. No entry is reselected and no
+mutation is retried, including after cancellation or transport failure. Existing
+ID-based commands and JSON reply shapes are unchanged. Removal, credential
+changes and other ambiguous/destructive targets still require explicit IDs.
